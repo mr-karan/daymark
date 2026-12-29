@@ -100,6 +100,14 @@ priv fn better_id(candidate: str, current: Option<str>) -> bool {
     false
 }
 
+priv fn links_to(links: [str], notes: [NoteMeta], id: str) -> bool {
+    for raw in links {
+        let (target, _, _) = parse_link_spec(raw)
+        if resolve_link_target(target, notes) is .Some(resolved) && resolved == id { return true }
+    }
+    false
+}
+
 pub fn resolve_link_target(target: str, notes: [NoteMeta]) -> Option<str> {
     let needle = std.text.lower(target.trim())
     if needle.is_empty() { return .None }

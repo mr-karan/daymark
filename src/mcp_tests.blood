@@ -40,8 +40,8 @@ test "MCP session reads, edits, searches, schedules and queues live commands" {
         assert call_rpc(mut s, mut db, "note_write", create)?.contains("\"rev\":1")
         assert call_rpc(mut s, mut db, "note_write", create)?.contains("Revision conflict")
         assert call_rpc(mut s, mut db, "note_patch", r#"{"note_id":"daily/2026-12-28","line_index":0,"expect":"WRONG","replacement":"no"}"#)?.contains("\"isError\":true")
-        assert call_rpc(mut s, mut db, "note_patch", r#"{"note_id":"daily/2026-12-28","line_index":0,"expect":"River","replacement":"- [ ] Canal @maya #trip"}"#)?.contains("Canal")
-        assert call_rpc(mut s, mut db, "note_patch", r#"{"note_id":"daily/2026-12-28","line_index":0,"expect":"Canal","replacement":"- [ ] River @maya #trip"}"#)?.contains("\"rev\":3")
+        assert call_rpc(mut s, mut db, "note_patch", r#"{"note_id":"daily/2026-12-28","line_index":0,"expect":"- [ ] River @maya #trip","replacement":"- [ ] Canal @maya #trip"}"#)?.contains("Canal")
+        assert call_rpc(mut s, mut db, "note_patch", r#"{"note_id":"daily/2026-12-28","line_index":0,"expect":"- [ ] Canal @maya #trip","replacement":"- [ ] River @maya #trip"}"#)?.contains("\"rev\":3")
         let _ = call_rpc(mut s, mut db, "note_write", r##"{"note_id":"notes/Old","kind":"note","title":"Old","body":"# Old\n## Sub\nLink [[Old]]","expected_rev":0}"##)?
         assert call_rpc(mut s, mut db, "note_outline", r#"{"note_id":"notes/Old"}"#)?.contains("\"text\":\"Sub\"")
         let _ = call_rpc(mut s, mut db, "note_write", r#"{"note_id":"notes/Ref","kind":"note","title":"Ref","body":"See [[Old#Sub|Here]]","expected_rev":0}"#)?
@@ -187,5 +187,38 @@ test "MCP note and timeline keep only the original recurring block on a past day
         assert note.contains("\"line_index\":0") && !note.contains("\"line_index\":1")
         let timeline = call_rpc(mut s, mut db, "timeline_get", r#"{"date":"2026-12-24"}"#)?
         assert timeline.contains("\"lane_count\":1") && !timeline.contains("\"line_index\":1")
+    }
+}
+
+test "MCP daily aliases share history, tasks, backlinks and exact patch guards" {
+    provide { std.sys.MemFs, std.sys.Clock.Fixed } {
+        let db = WorkspaceStore.open_memory()?
+        defer WorkspaceStore.close(move db)
+        let s = new_session(false)?
+        let _ = ready_session(mut s)?
+        let id = r#"{"note_id":"Daily/2026-12-28"}"#
+        let create = r#"{"note_id":"Daily/2026-12-28","kind":"daily","title":"Today","body":"- [ ] River\n[[Today]]"}"#
+        assert call_rpc(mut s, mut db, "note_write", create)?.contains("\"rev\":1")
+        assert call_rpc(mut s, mut db, "note_write", create)?.contains("\"rev\":1")
+        let _ = db.save_note("notes/a", "note", "Map", "[[daily/2026-12-28#^bank|River]]", 2)?
+        let _ = db.save_note("notes/b", "note", "Stop", "[[Today#Dock]]", 3)?
+        let read = call_rpc(mut s, mut db, "note_read", id)?
+        assert read.contains("\"note_id\":\"daily/2026-12-28\"") && read.contains("\"backlinks\":[\"notes/b\",\"notes/a\"]")
+        assert call_rpc(mut s, mut db, "tasks_list", id)?.contains("River")
+        assert call_rpc(mut s, mut db, "revisions_list", id)?.contains("\"rev\":1")
+        for expect in ["", " ", "River", "- [ ] Riv"] {
+            let patch = "{\"note_id\":\"Daily/2026-12-28\",\"line_index\":0,\"expect\":\"$expect\",\"replacement\":\"oops\"}"
+            assert call_rpc(mut s, mut db, "note_patch", patch)?.contains("\"isError\":true")
+        }
+        let patch = r#"{"note_id":"Daily/2026-12-28","line_index":0,"expect":" - [ ] River ","replacement":"New"}"#
+        assert call_rpc(mut s, mut db, "note_patch", patch)?.contains("\"rev\":2")
+        let diff = r#"{"note_id":"Daily/2026-12-28","from_rev":1,"to_rev":2}"#
+        assert call_rpc(mut s, mut db, "revision_diff", diff)?.contains("+New")
+        assert call_rpc(mut s, mut db, "note_delete", id)?.contains("\"note_id\":\"daily/2026-12-28\"")
+        for name in ["workspace_info", "ui_state", "workspace_stats", "themes_list"] {
+            assert call_rpc(mut s, mut db, name, r#"{"extra":1}"#)?.contains("\"isError\":true")
+        }
+        assert call_rpc(mut s, mut db, "note_write", r#"{"note_id":"n","kind":"other","title":"N","body":""}"#)?.contains("\"isError\":true")
+        assert call_rpc(mut s, mut db, "ui_control", r#"{"cmd":"screenshot","payload":"{\"path\":\"../x.png\"}"}"#)?.contains("\"isError\":true")
     }
 }

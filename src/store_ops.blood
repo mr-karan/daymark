@@ -34,7 +34,8 @@ pub fn patch_line_body(body: str, line_index: u64, expect: str, replacement: str
     let newline = if body.contains("\r\n") { "\r\n" } else { "\n" }
     let lines = body.split(newline)
     if line_index >= lines.len() { fail bsqlite.Error.NotFound }
-    if !expect.is_empty() && !lines[line_index].contains(expect) { fail bsqlite.Error.Mismatch }
+    if expect.trim_view().is_empty() { fail bsqlite.Error.Usage }
+    if lines[line_index].trim_view() != expect.trim_view() { fail bsqlite.Error.Mismatch }
     lines[line_index] = replacement.clone()
     std.text.join(lines, newline)
 }
@@ -63,7 +64,7 @@ pub fn WorkspaceStore.rename_note(mut s: WorkspaceStore, raw_old: str, raw_new: 
     let old_id = canonical_note_id(raw_old)
     let new_id = canonical_note_id(raw_new)
     validate_note_id(old_id)?
-    validate_note_id(new_id)?
+    if new_id != old_id { daymark_store.validate_new_note_id(new_id)? }
     s.db.transaction_immediate(|mut tx: bsqlite.Database| -> RenameResult {
         let rows = tx.query_params("SELECT kind,title,body,rev,pinned,archived,color FROM notes WHERE id=?", [bsqlite.OwnedVal.text(old_id)])?
         let .Some(row) = rows.get(0) else { fail bsqlite.Error.NotFound }
@@ -74,7 +75,10 @@ pub fn WorkspaceStore.rename_note(mut s: WorkspaceStore, raw_old: str, raw_new: 
         if expected_rev is .Some(expected) && expected != old_rev { fail RevisionConflict { expected, actual: old_rev } }
         let next_title = match new_title {
             .Some(t) => if t.trim().is_empty() { old_title.clone() } else { t.trim() }
-            .None => if old_id != new_id { note_stem(new_id) } else { old_title.clone() }
+            .None => if body.starts_with("# ") {
+                let end = body.find("\n") ?? body.len()
+                body[2..end].trim()
+            } else if old_id != new_id { note_stem(new_id) } else { old_title.clone() }
         }
         if old_id == new_id && next_title == old_title { fail bsqlite.Error.Usage }
         let old_lower = std.text.lower(old_id)
