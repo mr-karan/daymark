@@ -56,6 +56,8 @@ test "MCP session reads, edits, searches, schedules and queues live commands" {
         assert call_rpc(mut s, mut db, "timeline_get", "{}")?.contains("\"lane_count\":1")
         assert call_rpc(mut s, mut db, "note_read", id)?.contains("\"done_tasks\":1")
         assert call_rpc(mut s, mut db, "search", r#"{"query":"River @maya"}"#)?.contains("Today")
+        assert call_rpc(mut s, mut db, "search", r#"{"query":"River -maya","limit":1}"#)?.contains("\"results\":[]")
+        assert call_rpc(mut s, mut db, "search", r#"{"query":"River -draft"}"#)?.contains("Today")
         assert call_rpc(mut s, mut db, "tasks_list", r#"{"status":"done"}"#)?.contains("Ferry")
         assert call_rpc(mut s, mut db, "revisions_list", id)?.contains("\"rev\":6")
         assert call_rpc(mut s, mut db, "revision_diff", r#"{"note_id":"daily/2026-12-28","from_rev":3,"to_rev":4}"#)?.contains("+- [ ] Ferry")

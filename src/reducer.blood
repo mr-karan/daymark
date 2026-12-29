@@ -135,15 +135,28 @@ priv fn edit_key(mut e: EditorBuf, key: ui.KeyIn, shift: bool) {
 }
 
 priv fn filter_notes(mut st: AppState, query: str) {
+    if st.overlay != .Search { st.palette_scope = .Vault }
     st.overlay = .Search
     st.palette_selected = 0
     st.palette_query = query.clone()
-    st.palette_results = search_docs(mut st.matcher, st.search_docs.view_of(), query, 8)
+    st.palette_results = match st.palette_scope {
+        .Vault => omnisearch(mut st.matcher, st.search_docs.view_of(), query, 8)
+        .InFile => search_in_file(mut st.matcher, st.editor.lines.view_of(), query, 8)
+    }
 }
 
 priv fn choose_note(mut st: AppState, i: u64) -> ReduceEffect {
     if i >= st.palette_results.len() { return .None }
     st.overlay = .Closed
+    if st.palette_scope == .InFile {
+        let hit = st.palette_results[i]
+        let line = hit.index
+        let col = if hit.ranges.is_empty() { 0u64 } else { hit.offset + hit.ranges[0].start }
+        st.main_view = .Editor
+        jump_to_line(mut st, line)
+        st.editor.set_cursor(Pos { line, col }, false)
+        return .None
+    }
     .OpenNote(st.palette_results[i].id.clone())
 }
 
@@ -241,7 +254,7 @@ pub fn reduce(mut st: AppState, move msg: Msg) -> ReduceEffect {
     if st.editor_mode == .Read {
         if msg is .Input(_) | .Copy | .Cut | .Paste | .Cursor(_, _) | .EditorDown(_, _) |
             .SelectWord(_) | .SelectLine(_) | .EditorDrag(_) | .EditorUp | .Toggle(_) |
-            .Drag(_) | .FinishDrag(_) | .Drop | .Restore | .AcceptLink(_) |
+            .Drag(_) | .FinishDrag(_) | .Drop | .Restore | .AcceptLink(_) | .InsertLink |
             .WordMove(_, _) | .WordDelete(_) | .DocEdge(_, _) | .PageMove(_, _) { return .None }
         if msg is .Edit(_, _) && st.overlay != .Search { return .None }
     }
@@ -332,6 +345,21 @@ pub fn reduce(mut st: AppState, move msg: Msg) -> ReduceEffect {
         .FinishDrag(drag) => { st.timeline_drag = drag; apply_drag(mut st) }
         .Drop => apply_drag(mut st)
         .Palette => filter_notes(mut st, "")
+        .ToggleSearchScope => if st.overlay == .Search {
+            st.palette_scope = if st.palette_scope == .Vault { .InFile } else { .Vault }
+            let query = st.palette_query.clone()
+            filter_notes(mut st, query)
+        }
+        .InsertLink => if st.overlay == .Search && st.palette_scope == .Vault && st.palette_selected < st.palette_results.len() {
+            let hit = st.palette_results[st.palette_selected]
+            let use_title = hit.id.contains("#") && !hit.title.contains("#") && !hit.title.contains("|") &&
+                !hit.title.contains("]]") && (resolve_link_target(hit.title, st.notes.view_of()) ?? "") == hit.id
+            let target = if use_title { hit.title } else { hit.id }
+            st.editor.insert_text("[[$target]]")
+            st.overlay = .Closed
+            st.main_view = .Editor
+            refresh_link_popup(mut st)
+        }
         .Query(q) => filter_notes(mut st, q)
         .Choose(i) => return choose_note(mut st, i)
         .OpenFind => { st.find_open = true; refresh_find(mut st) }

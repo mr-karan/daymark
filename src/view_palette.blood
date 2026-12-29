@@ -1,16 +1,39 @@
 namespace daymark
 
+priv fn match_excerpt(mut v: ui.View<Msg>, p: DaymarkPalette, hit: OmniHit) {
+    let normal = label_style(mut v, p.text_muted, 12.0, ui.FACE_REGULAR)
+    let mark = label_style(mut v, p.accent, 12.0, ui.FACE_SEMIBOLD)
+    let clip = v.style(ui.Style { clip_children: true })
+    v.row("preview", ui.Box { h: .Fixed(16.0), align: .Center, style: clip }) { mut v =>
+        let pos = 0u64
+        for span in hit.ranges {
+            if span.start > pos { v.label_styled(hit.snippet[pos..span.start], normal) }
+            v.label_styled(hit.snippet[span.start..span.end], mark)
+            pos = span.end
+        }
+        if pos < hit.snippet.len() {
+            v.text_box("tail", hit.snippet[pos..hit.snippet.len()], .Fill, .Fixed(16.0), normal)
+        }
+    }
+}
+
 priv fn picker(st: AppState, mut v: ui.View<Msg>, p: DaymarkPalette) {
     let field = v.style(ui.Style {
         bg: .Some(p.bg), color: .Some(p.text), caret_ink: .Some(p.accent), radius: 8.0,
         border: .Some(p.accent), border_w: 1.0, font: ui.Font.sized(16.0, ui.FACE_REGULAR)
     })
-    v.field("query", "Search notes", st.palette_query, ui.FieldSpec { style: field, h: .Fixed(44.0) }) { move text => .Query(move text) }
+    let vault = st.palette_scope == .Vault
+    let can_insert = vault && st.editor_mode == .Edit
+    v.field("query", if vault { "Search notes" } else { "Search this note" }, st.palette_query, ui.FieldSpec { style: field, h: .Fixed(44.0) }) { move text => .Query(move text) }
     for key in [ui.KeyIn.Up, .Down, .Enter] { v.on_key(key, ui.Mods {}, .Edit(key, false)) }
+    v.on_key(.Tab, ui.Mods {}, .ToggleSearchScope)
+    v.on_key(.Char { ch: 106 }, ui.Mods { ctrl: true }, .Edit(.Down, false))
+    v.on_key(.Char { ch: 107 }, ui.Mods { ctrl: true }, .Edit(.Up, false))
+    if can_insert { v.on_key(.Enter, ui.Mods { shift: true }, .InsertLink) }
     v.on_key(.Escape, ui.Mods {}, .Dismiss)
     v.scroll("results", ui.Box { h: .Fill, gap: 5.0 }) { mut v =>
         if st.palette_results.is_empty() {
-            v.text("empty", "No matching notes", label_style(mut v, p.text_muted, 14.0, ui.FACE_REGULAR))
+            v.text("empty", if vault { "No matching notes" } else { "No matching lines" }, label_style(mut v, p.text_muted, 14.0, ui.FACE_REGULAR))
         }
         for i in 0..st.palette_results.len() {
             let result = st.palette_results[i]
@@ -21,14 +44,22 @@ priv fn picker(st: AppState, mut v: ui.View<Msg>, p: DaymarkPalette) {
             }) { mut v =>
                 v.on_click(.Choose(i))
                 v.col("text", ui.Box { gap: 4.0 }) { mut v =>
-                    v.text_box("title", result.title, .Fill, .Fixed(18.0), label_style(mut v, p.heading, 14.0, ui.FACE_SEMIBOLD))
-                    v.text_box("preview", result.preview, .Fill, .Fixed(16.0), label_style(mut v, p.text_muted, 12.0, ui.FACE_REGULAR))
+                    let label = if vault && result.section == "title" && result.snippet == result.title { result.id } else { result.title }
+                    v.text_box("title", label, .Fill, .Fixed(18.0), label_style(mut v, p.heading, 14.0, ui.FACE_SEMIBOLD))
+                    match_excerpt(mut v, p, result)
                 }
-                chip(mut v, "kind", result.kind, p.surface_alt, p.text_muted)
+                if !result.ranges.is_empty() {
+                    chip(mut v, "score", "${result.section}  ·  ${result.score}", p.surface_alt, p.text_muted)
+                } else if vault {
+                    chip(mut v, "kind", result.kind, p.surface_alt, p.text_muted)
+                }
             }
         }
     }
-    v.text("help", "↑ ↓  Navigate       ↩  Open       esc  Close", label_style(mut v, p.text_muted, 12.0, ui.FACE_MEDIUM))
+    let help = if can_insert { "↑ ↓  Ctrl J/K   •   Tab  Scope   •   ↩  Open   •   ⇧↩  Insert [[link]]" }
+        else if vault { "↑ ↓  Ctrl J/K   •   Tab  Scope   •   ↩  Open" }
+        else { "↑ ↓  Ctrl J/K   •   Tab  Scope   •   ↩  Jump to line" }
+    v.text("help", help, label_style(mut v, p.text_muted, 12.0, ui.FACE_MEDIUM))
 }
 
 priv fn history(st: AppState, mut v: ui.View<Msg>, p: DaymarkPalette) {
@@ -65,7 +96,15 @@ priv fn rename_field(st: AppState, mut v: ui.View<Msg>, p: DaymarkPalette) {
 priv fn draw_overlay(st: AppState, mut v: ui.View<Msg>, p: DaymarkPalette) {
     let scrim = v.style(ui.Style { overlay: true, bg: .Some(ui.Color.from_rgb(0x070e15u32, 0.62)) })
     let width = std.num.min(v.vp().w - 52.0, if st.overlay is .Search | .Capture | .Rename { 620.0 } else { 880.0 })
-    let height = std.num.min(v.vp().h - 52.0, if st.overlay is .Capture | .Rename { 168.0 } else if st.overlay == .Search { std.num.min(660.0, 190.0 + 61.0 * std.num.min(8u64, st.search_docs.len()).to_f32()) } else { 560.0 })
+    let panel_height = match st.overlay {
+        .Capture | .Rename => 168.0
+        .Search => {
+            let rows = if st.palette_scope == .Vault { st.search_docs.len() } else { st.editor.line_count() }
+            std.num.min(660.0, 190.0 + 61.0 * std.num.min(8u64, rows).to_f32())
+        }
+        _ => 560.0
+    }
+    let height = std.num.min(v.vp().h - 52.0, panel_height)
     let title = match st.overlay {
         .Search => "Search notes"
         .Capture => "Quick Capture"
@@ -77,9 +116,16 @@ priv fn draw_overlay(st: AppState, mut v: ui.View<Msg>, p: DaymarkPalette) {
         v.key(.Escape, ui.Mods {}, .Dismiss)
         let panel = v.style(ui.Style { radius: 16.0, bg: .Some(p.surface), border_w: 1.0, border: .Some(p.border), clip_children: true })
         v.col("panel", ui.Box { w: .Fixed(width), h: .Fixed(height), pad: ui.Insets.all(20.0), gap: 14.0, style: panel }) { mut v =>
-            v.row("heading", ui.Box { align: .Center }) { mut v =>
+            v.row("heading", ui.Box { align: .Center, gap: 8.0 }) { mut v =>
                 v.text("title", title, label_style(mut v, p.heading, 20.0, ui.FACE_SEMIBOLD))
                 v.space()
+                if st.overlay == .Search {
+                    for label in ["Vault", "In-file"] {
+                        let active = (label == "Vault") == (st.palette_scope == .Vault)
+                        if active { chip(mut v, label, label, p.accent_soft, p.accent) }
+                        else { action(mut v, p, label, label, .ToggleSearchScope) }
+                    }
+                }
                 action(mut v, p, "close", "Close", .Dismiss)
             }
             match st.overlay {

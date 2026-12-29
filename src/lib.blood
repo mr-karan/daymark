@@ -31,6 +31,7 @@ priv struct Options {
     read_only: bool = false
     live_override: Option<bool> = .None
     find_init: str = ""
+    palette_init: str = ""
     note_init: str = ""
     stats: bool = false
     control: Vec<str> = []
@@ -81,6 +82,10 @@ priv fn parse_options(args: [str]) -> Option<Options> {
         if overlay != .Closed {
             if opts.overlay != .Closed { return .None }
             opts.overlay = overlay
+            if overlay == .Search && i < args.len && !args[i].starts_with("--") {
+                opts.palette_init = args[i].clone()
+                i += 1
+            }
             continue
         }
         if flag == "--version" { opts.command = .Version; continue }
@@ -192,7 +197,7 @@ priv fn default_home(home: str, xdg: str) -> str {
 pub fn run_main() -> u8 needs { std.sys.Stdio, std.sys.Env, std.sys.Clock, std.sys.Fs, ui.WindowHost } {
     let args = std.os.args()
     let .Some(opts) = parse_options(args.view_of()) else {
-        std.sys.Stdio.eprintln("Usage: daymark [--version | --bench [runs]] [--home dir] [--theme slug] [--read] [--view editor|tasks|review|people|board] [--palette | --revisions | --themes | --capture] [mcp [setup] [--read-only] | ctl state|open|view|theme|capture|screenshot|send ...] [--headless-render png] [--frames n] [--export-md dir | --import-md dir | --backup file]")
+        std.sys.Stdio.eprintln("Usage: daymark [--version | --bench [runs]] [--home dir] [--theme slug] [--read] [--view editor|tasks|review|people|board] [--palette [query] | --revisions | --themes | --capture] [mcp [setup] [--read-only] | ctl state|open|view|theme|capture|screenshot|send ...] [--headless-render png] [--frames n] [--export-md dir | --import-md dir | --backup file]")
         std.sys.Stdio.eprintln("       daymark [--home dir] publish <out_dir> [--title text] [--base-url url] [--deploy github-pages|cloudflare|netlify|caddy|docker] [--include-daily] [--clean]")
         return 2u8
     }

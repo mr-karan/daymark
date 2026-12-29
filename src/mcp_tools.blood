@@ -129,6 +129,9 @@ priv fn search_json(mut db: WorkspaceStore, args: SearchArgs) -> str needs { std
     let query = parse_search_query(args.query)
     let limit = std.num.min(args.limit, docs.len())
     let matcher = fuzzy.Matcher.new(.Smart)
+    if query.has_exclusions {
+        return json_field<Vec<SearchResult>>("results", search_docs(mut matcher, docs.view_of(), args.query, limit))
+    }
     let hits = Vec.new<SearchResult>()
     let seen = Set.new<str>()
     for hit in move db.fts_search(query.text, limit)? {
