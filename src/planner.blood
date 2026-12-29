@@ -63,7 +63,8 @@ pub struct ProjectSummary {
     pub done: u64 = 0
     pub overdue: u64 = 0
     pub today: u64 = 0
-    pub names: Vec<str> = []
+    pub names: str = ""
+    pub counts_label: str = ""
 }
 
 pub struct PlanDoc {
@@ -89,7 +90,10 @@ priv fn plan_doc(doc: SearchDoc, today: str) -> PlanDoc {
             for name in p.tags { names.push("#$name") }
             if doc.kind == "project" && p.task != .Some(.Done) && p.task != .Some(.Cancelled) {
                 for name in names {
-                    if active.insert(name.clone()) { plan.project.names.push(name.clone()) }
+                    if active.insert(name.clone()) {
+                        if !plan.project.names.is_empty() { plan.project.names.push("   ") }
+                        plan.project.names.push(name)
+                    }
                 }
             }
             plan.refs.push(Reference { line_index: i, text: line.clone(), names })
@@ -101,7 +105,7 @@ priv fn plan_doc(doc: SearchDoc, today: str) -> PlanDoc {
             due = doc.id[6..doc.id.len()].clone()
         }
         let bucket = due_bucket(due, today)
-        let overdue = mark != .Done && bucket == .Overdue
+        let overdue = mark == .Open && bucket == .Overdue
         let lane = column
         if doc.kind == "project" {
             if mark == .Done {
@@ -121,6 +125,10 @@ priv fn plan_doc(doc: SearchDoc, today: str) -> PlanDoc {
             priority: p.priority, recurrence: p.recurrence, due, bucket
         })
     }
+    if doc.kind == "project" {
+        let s = plan.project
+        plan.project.counts_label = "${s.open} open    ·    ${s.done} done    ·    ${s.overdue} overdue    ·    ${s.today} today"
+    }
     plan
 }
 
@@ -129,7 +137,7 @@ priv fn accepts_task(t: PlannerTask, filter: TaskFilter) -> bool {
         .All => true
         .Open => t.status != "done"
         .Done => t.status == "done"
-        .Due(bucket) => t.status != "done" && t.bucket == bucket
+        .Due(bucket) => t.status == "open" && t.bucket == bucket
     }
 }
 
@@ -139,24 +147,22 @@ pub struct BoardFilter {
     pub due: TaskFilter = .All
 }
 
-@derive(Copy)
-priv struct BoardCard { note: u64, task: u64 }
+priv fn board_lane(t: PlannerTask, filter: BoardFilter) -> Option<u64> {
+    if !filter.project.is_empty() && filter.project != t.note_id { return .None }
+    if filter.priority != .None && t.priority != filter.priority { return .None }
+    if !accepts_task(t, filter.due) { return .None }
+    t.column
+}
 
-priv fn board_columns(st: AppState) -> Vec<Vec<BoardCard>> {
-    let columns = Vec.new<Vec<BoardCard>>()
-    for _ in COLUMNS { columns.push([]) }
-    let filter = st.board_filter
+priv fn board_counts(st: AppState) -> [u64; 4] {
+    let counts = [0u64, 0u64, 0u64, 0u64]
     for i in 0..st.notes.len() {
-        let note = st.notes[i]
-        if note.kind != "project" || (!filter.project.is_empty() && filter.project != note.id) { continue }
-        for j in 0..st.plans[i].tasks.len() {
-            let t = st.plans[i].tasks[j]
-            if filter.priority != .None && t.priority != filter.priority { continue }
-            if !accepts_task(t, filter.due) { continue }
-            if t.column is .Some(lane) { columns[lane].push(BoardCard { note: i, task: j }) }
+        if st.notes[i].kind != "project" { continue }
+        for t in st.plans[i].tasks {
+            if board_lane(t, st.board_filter) is .Some(lane) { counts[lane] += 1 }
         }
     }
-    columns
+    counts
 }
 
 @derive(Copy)
@@ -244,7 +250,7 @@ priv fn change_task(mut db: WorkspaceStore, id: str, index: u64, edit: TaskEdit,
     if previous_line is .Some(line) && split_lines(n.body).get_cloned(index) != .Some(line.clone()) {
         fail bsqlite.Error.Mismatch
     }
-    let body = edit_task(n.body, index, edit, today)?
+    let body = edit_task(n.body, index, edit, daily_date(n.kind, id) ?? today)?
     if edit is .Forward {
         let target = note_id(today)
         if target == id { fail bsqlite.Error.Usage }

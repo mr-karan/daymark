@@ -66,3 +66,43 @@ test "completing a recurring task advances only its date and never duplicates it
     assert edit_task("- [ ] A @2021-12-31 every:weekday", 0, .Toggle, today)? ==
         "- [x] A @2021-12-31 every:weekday\n- [ ] A @2022-01-03 every:weekday"
 }
+
+test "rechecking an earlier occurrence leaves its completed successor alone" {
+    let today = DayDate { year: 2026, month: 12, day: 28 }
+    let first = edit_task("- [ ] Walk due:2026-12-28 every:day", 0, .Toggle, today)?
+    let second = edit_task(first, 1, .Toggle, today)?
+    let reopened = edit_task(second, 0, .Toggle, today)?
+    assert edit_task(reopened, 0, .Toggle, today)? == second
+}
+
+test "dates and recurrence rules accept punctuation and preserve it on the next line" {
+    let today = DayDate { year: 2026, month: 12, day: 28 }
+    let line = "- [ ] Walk due:2026-12-31, every:week."
+    assert edit_task(line, 0, .Toggle, today)? ==
+        "- [x] Walk due:2026-12-31, every:week.\n- [ ] Walk due:2027-01-07, every:week."
+    let p = parse_line("- [ ] Call @2026-12-31; every:weekday).")
+    assert p.date_refs.len() == 1 && p.date_refs[0] == "2026-12-31" && p.recurrence == .Some(.Weekday)
+}
+
+test "completing a standup keeps one block on the daily timeline" {
+    let st = AppState.new(DayDate { year: 2026, month: 12, day: 28 }, "- [ ] 09:00-10:00 Standup every:weekday")
+    let _ = reduce(mut st, .Toggle(0))
+    assert st.editor.lines[1] == "- [ ] 09:00-10:00 Standup every:weekday due:2026-12-29"
+    assert st.summary.open_tasks == 1 && st.summary.done_tasks == 1
+    assert st.placed_blocks.len() == 1 && st.placed_blocks[0].block.status == .Done
+}
+
+test "past daily notes place recurring blocks relative to the note date" {
+    provide { std.sys.MemFs } {
+        let db = WorkspaceStore.open_memory()?
+        defer WorkspaceStore.close(move db)
+        let st = sample_state()
+        let body = "- [ ] 09:00-10:00 Walk every:day\n- [ ] 11:00-12:00 Read due:2026-12-28 every:week"
+        let _ = db.save_note("daily/2026-12-28", "daily", "Monday", body, 1)?
+        open_note(mut db, mut st, "daily/2026-12-28")?
+        let _ = reduce(mut st, .Toggle(0))
+        assert st.editor.lines[1].ends_with("due:2026-12-29")
+        assert st.placed_blocks.len() == 2 && st.placed_blocks[1].block.line_index == 2
+        assert st.summary.overdue_tasks == 2
+    }
+}

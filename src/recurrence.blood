@@ -41,6 +41,13 @@ priv fn task_token(mut p: ParsedLine, s: str, i: u64) -> Option<InlineSpan> {
     if i > 0 && !std.text.is_ascii_space(s.byte(i - 1)) { return .None }
     let end = i
     while end < s.len() && !std.text.is_ascii_space(s.byte(end)) { end += 1 }
+    if s.byte(i) != '!' {
+        while end > i {
+            let last = s.byte(end - 1)
+            if last != ',' && last != '.' && last != ';' && last != ')' { break }
+            end -= 1
+        }
+    }
     let token = s[i..end]
     if token == "!" || token == "!!" || token == "!!!" {
         p.priority = match token { "!" => .Low, "!!" => .Med, _ => .High }
@@ -75,6 +82,7 @@ priv fn next_occurrence(lines: [str], index: u64, today: DayDate) -> Option<str>
         let due = format_iso(next_due_date(date, rule))
         break "${line[0..span.end - 10]}$due${line[span.end..line.len()]}"
     } else { "$line due:${format_iso(next_due_date(today, rule))}" }
-    for existing in lines { if existing == next { return .None } }
+    let completed = toggle_task_line(next)
+    for existing in lines { if existing == next || existing == completed { return .None } }
     .Some(next)
 }

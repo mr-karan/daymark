@@ -52,11 +52,18 @@ priv struct AppendArgs { note_id: str, line: str }
 
 @derive(std.Json)
 @std.Json(deny_unknown_fields)
-priv struct ToggleArgs { note_id: str, line_index: u64 }
+priv struct ToggleArgs { note_id: str, line_index: u64, expect: Option<str> = .None, expected_rev: Option<i64> = .None }
 
 @derive(std.Json)
 @std.Json(deny_unknown_fields)
-priv struct ScheduleArgs { note_id: str, line_index: u64, start_min: u16, end_min: u16 }
+priv struct ScheduleArgs {
+    note_id: str
+    line_index: u64
+    start_min: u16
+    end_min: u16
+    expect: Option<str> = .None
+    expected_rev: Option<i64> = .None
+}
 
 @derive(std.Json)
 @std.Json(deny_unknown_fields)
@@ -113,7 +120,8 @@ priv fn read_docs(mut db: WorkspaceStore) -> Vec<SearchDoc> needs { std.sys.Fs }
 
 priv fn read_note_json(mut db: WorkspaceStore, id: str, today: str) -> str needs { std.sys.Fs } fails { bsqlite.Error } {
     let .Some(n) = db.get_note(id)? else { fail bsqlite.Error.NotFound }
-    let summary = extract_summary(n.body.split("\n").view_of(), today)
+    let day = if daily_date(n.kind, id) is .Some(d) { format_iso(d) } else { today.clone() }
+    let summary = extract_summary(n.body.split("\n").view_of(), today, day)
     let backlinks = Vec.new<str>()
     for doc in read_docs(mut db)? {
         if doc.id != id && doc.body.contains("[[") && plan_doc(doc, today).links.contains(n.title) { backlinks.push(doc.id.clone()) }
@@ -270,12 +278,12 @@ priv fn tool_json(mut db: WorkspaceStore, opts: Options, call: mcp.Tool.Call, to
         }
         "daymark_task_toggle" => {
             let a = call.decode<ToggleArgs>()?
-            change_task(mut db, a.note_id, a.line_index, .Toggle, today, now, .None)?
+            change_task(mut db, a.note_id, a.line_index, .Toggle, today, now, a.expected_rev, a.expect)?
         }
         "daymark_task_schedule" => {
             let a = call.decode<ScheduleArgs>()?
             let range = TimeRange { start_min: a.start_min, end_min: a.end_min }
-            change_task(mut db, a.note_id, a.line_index, .Schedule(range), today, now, .None)?
+            change_task(mut db, a.note_id, a.line_index, .Schedule(range), today, now, a.expected_rev, a.expect)?
         }
         "daymark_theme_set" => return set_preference(mut db, opts.home, call.decode<ThemeArgs>()?.slug, now)?
         "daymark_ui_control" => {

@@ -69,8 +69,9 @@ pub fn sync_derived(mut st: AppState) {
         if st.find_open { refresh_find(mut st) }
     }
     let today = format_iso(st.today)
+    let day = if daily_date(st.active_note_kind, st.active_note_id) is .Some(d) { format_iso(d) } else { today.clone() }
     let b = SummaryBuilder {}
-    for i in 0..st.parsed_lines.len() { add_summary_line(mut b, st.parsed_lines[i], i, today) }
+    for i in 0..st.parsed_lines.len() { add_summary_line(mut b, st.parsed_lines[i], i, today, day) }
     st.summary = b.summary
     sync_timeline(mut st)
 }
@@ -328,7 +329,7 @@ pub fn reduce(mut st: AppState, move msg: Msg) -> ReduceEffect {
         .SelectLine(line) => { st.editor.select_line_at(line); st.editor_selecting = true }
         .EditorDrag(pos) => { st.editor.set_cursor(pos, true); follow_caret(mut st) }
         .EditorUp => st.editor_selecting = false
-        .Toggle(i) => st.editor.toggle_task_at(i, .Some(st.today))
+        .Toggle(i) => st.editor.toggle_task_at(i, .Some(daily_date(st.active_note_kind, st.active_note_id) ?? st.today))
         .Link(name) => return navigate_link(mut st, name)
         .AcceptLink(i) => accept_link(mut st, i)
         .CloseLinkPopup => st.link_popup_open = false

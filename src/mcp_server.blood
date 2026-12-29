@@ -40,10 +40,10 @@ priv fn new_session(read_only: bool) -> mcp.Session fails { mcp.Error } {
             r#"{"type":"object","properties":{"note_id":{"type":"string"},"expected_rev":{"type":"integer"}},"required":["note_id"],"additionalProperties":false}"#, false)?
         register_tool(mut tools, "note_append", "Append a single line to a note or today.",
             r#"{"type":"object","properties":{"note_id":{"type":"string"},"line":{"type":"string"}},"required":["note_id","line"],"additionalProperties":false}"#, false)?
-        register_tool(mut tools, "task_toggle", "Toggle a checkbox at a zero-based line index.",
-            r#"{"type":"object","properties":{"note_id":{"type":"string"},"line_index":{"type":"integer"}},"required":["note_id","line_index"],"additionalProperties":false}"#, false)?
-        register_tool(mut tools, "task_schedule", "Set a task interval in minutes from midnight.",
-            r#"{"type":"object","properties":{"note_id":{"type":"string"},"line_index":{"type":"integer"},"start_min":{"type":"integer"},"end_min":{"type":"integer"}},"required":["note_id","line_index","start_min","end_min"],"additionalProperties":false}"#, false)?
+        register_tool(mut tools, "task_toggle", "Toggle a checkbox at a zero-based line index. Completing a recurring task inserts a line and shifts later line indexes. Use expect for the exact current line and expected_rev for the note revision.",
+            r#"{"type":"object","properties":{"note_id":{"type":"string"},"line_index":{"type":"integer"},"expect":{"type":"string"},"expected_rev":{"type":"integer"}},"required":["note_id","line_index"],"additionalProperties":false}"#, false)?
+        register_tool(mut tools, "task_schedule", "Set a task interval in minutes from midnight. Completing a recurring task inserts a line and shifts later line indexes. Use expect for the exact current line and expected_rev for the note revision.",
+            r#"{"type":"object","properties":{"note_id":{"type":"string"},"line_index":{"type":"integer"},"start_min":{"type":"integer"},"end_min":{"type":"integer"},"expect":{"type":"string"},"expected_rev":{"type":"integer"}},"required":["note_id","line_index","start_min","end_min"],"additionalProperties":false}"#, false)?
         register_tool(mut tools, "theme_set", "Save a theme slug and apply it in the desktop app.",
             r#"{"type":"object","properties":{"slug":{"type":"string"}},"required":["slug"],"additionalProperties":false}"#, false)?
         register_tool(mut tools, "ui_control", "Queue a desktop action. JSON payload keys: note_id, view, slug, text, path, or note_id and line_index. For screenshot, path must be a new, non-hidden .png filename up to 128 bytes inside the workspace screenshots directory. Wait defaults to 1500 ms.",

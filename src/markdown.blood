@@ -244,11 +244,11 @@ priv struct SummaryBuilder {
     links: Set<str> = Set.new<str>()
 }
 
-priv fn add_summary_line(mut b: SummaryBuilder, p: ParsedLine, line_index: u64, today_iso: str) {
+priv fn add_summary_line(mut b: SummaryBuilder, p: ParsedLine, line_index: u64, today_iso: str, note_iso: str) {
     if p.task is .Some(status) {
         if status == .Done { b.summary.done_tasks += 1 }
-        if status is .Open | .Scheduled {
-            b.summary.open_tasks += 1
+        if status is .Open | .Scheduled { b.summary.open_tasks += 1 }
+        if status == .Open {
             for date in p.date_refs {
                 if date < today_iso {
                     b.summary.overdue_tasks += 1
@@ -257,7 +257,9 @@ priv fn add_summary_line(mut b: SummaryBuilder, p: ParsedLine, line_index: u64, 
             }
         }
     }
-    if p.time_range is .Some(r) {
+    let future_repeat = p.task == .Some(.Open) && p.recurrence.is_some() &&
+        !p.date_refs.is_empty() && p.date_refs[0] > note_iso
+    if p.time_range is .Some(r) && !future_repeat {
         b.summary.time_blocks.push(TimeBlock {
             line_index, title: p.title.clone(), status: p.task ?? .Open,
             start_min: r.start_min, end_min: r.end_min
@@ -282,10 +284,11 @@ priv fn may_affect_summary(line: str) -> bool {
     false
 }
 
-pub fn extract_summary(lines: [str], today_iso: str) -> NoteSummary {
+pub fn extract_summary(lines: [str], today_iso: str, note_iso: str = "") -> NoteSummary {
     let b = SummaryBuilder {}
+    let day = if note_iso.is_empty() { today_iso } else { note_iso }
     for i in 0..lines.len {
-        if may_affect_summary(lines[i]) { add_summary_line(mut b, parse_line(lines[i]), i, today_iso) }
+        if may_affect_summary(lines[i]) { add_summary_line(mut b, parse_line(lines[i]), i, today_iso, day) }
     }
     b.summary
 }

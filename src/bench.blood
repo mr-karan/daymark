@@ -178,6 +178,17 @@ priv fn report_bench(name: str, samples: [Sample]) -> u64 needs { std.sys.Stdio 
     errors
 }
 
+priv fn bench_planner(today: DayDate) -> AppState {
+    let planner = AppState.new(today, "")
+    for i in 0..2 {
+        cache_note(mut planner, StoredNote {
+            id: "projects/guide-$i", kind: "project", title: "River Guide $i", rev: 1, updated_ms: 1,
+            body: "- [ ] Sketch #map @liz\n## Active\n- [ ] Review !!! due:2026-12-27 every:week\n## Waiting\n- [ ] Print due:2026-12-29\n## Done\n- [x] File"
+        }, .None)
+    }
+    planner
+}
+
 priv fn run_bench(runs: u64) -> u8 needs { std.sys.Stdio, std.sys.Fs, std.sys.Env, std.sys.Clock } {
     let lines = bench_lines()
     let st = AppState.new(DayDate { year: 2026, month: 12, day: 28 }, std.text.join(lines, "\n"))
@@ -192,6 +203,9 @@ priv fn run_bench(runs: u64) -> u8 needs { std.sys.Stdio, std.sys.Fs, std.sys.En
     let markdown = Vec.new<Sample>()
     let store = Vec.new<Sample>()
     let batched = Vec.new<Sample>()
+    let planner = bench_planner(st.today)
+    let tasks = Vec.new<Sample>()
+    let board = Vec.new<Sample>()
     let redraw = Vec.new<Sample>()
     let reader = Vec.new<Sample>()
     for _ in 0..runs {
@@ -209,6 +223,10 @@ priv fn run_bench(runs: u64) -> u8 needs { std.sys.Stdio, std.sys.Fs, std.sys.En
         redraw.push(bench_scene(st))
         let _ = set_editor_mode(mut st, .Read)
         reader.push(bench_scene(st))
+        planner.main_view = .Tasks
+        tasks.push(bench_scene(planner))
+        planner.main_view = .Board
+        board.push(bench_scene(planner))
         let _ = set_editor_mode(mut st, .Edit)
     }
     let agent: Vec<Sample> = try { bench_mcp(docs.view_of(), runs)? } catch {
@@ -224,5 +242,7 @@ priv fn run_bench(runs: u64) -> u8 needs { std.sys.Stdio, std.sys.Fs, std.sys.En
     errors += report_bench("mcp_tool_roundtrip", agent.view_of())
     errors += report_bench("ui_scene_redraw", redraw.view_of())
     errors += report_bench("reader_scene_redraw", reader.view_of())
+    errors += report_bench("tasks_scene_redraw", tasks.view_of())
+    errors += report_bench("board_scene_redraw", board.view_of())
     if errors == 0 { 0u8 } else { 1u8 }
 }

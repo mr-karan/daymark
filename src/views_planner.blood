@@ -32,10 +32,10 @@ priv fn task_badges(mut v: ui.View<Msg>, p: DaymarkPalette, t: PlannerTask, comp
         let ink = match t.priority { .High => p.danger, .Med => p.mention, _ => p.time_block }
         chip(mut v, "priority", priority_label(t.priority), ink.with_alpha(0.11), ink)
     }
-    if t.status != "done" {
+    if t.status == "open" {
         let ink = match t.bucket { .Overdue => p.danger, .Today => p.accent, .Upcoming => p.time_block, .Someday => p.text_muted }
-        let label = filter_label(.Due(t.bucket))
-        if !compact && !t.due.is_empty() && t.bucket != .Today { label.push("  ·  ${t.due}") }
+        let bucket = filter_label(.Due(t.bucket))
+        let label = if !compact && !t.due.is_empty() && t.bucket != .Today { "$bucket · ${t.due}" } else { bucket }
         chip(mut v, "due", label, ink.with_alpha(0.11), ink)
     }
 }
@@ -204,8 +204,8 @@ priv fn project_summary(st: AppState, mut v: ui.View<Msg>, p: DaymarkPalette, i:
             v.text_box("title", note.title, .Fill, .Fixed(22.0), label_style(mut v, p.heading, 16.0, ui.FACE_SEMIBOLD))
             v.text("percent", "$percent%", label_style(mut v, p.accent, 15.0, ui.FACE_SEMIBOLD))
         }
-        v.text("stats", "${stats.open} open    ·    ${stats.done} done    ·    ${stats.overdue} overdue    ·    ${stats.today} today", label_style(mut v, p.text_muted, 13.0, ui.FACE_MEDIUM))
-        v.text_box("names", std.text.join(stats.names, "   "), .Fill, .Fixed(18.0), label_style(mut v, p.tag, 12.0, ui.FACE_MEDIUM))
+        v.text("stats", stats.counts_label, label_style(mut v, p.text_muted, 13.0, ui.FACE_MEDIUM))
+        v.text_box("names", stats.names, .Fill, .Fixed(18.0), label_style(mut v, p.tag, 12.0, ui.FACE_MEDIUM))
     }
     v.on_click(.BoardProject(note.id.clone()))
 }
@@ -230,7 +230,7 @@ priv fn board_filters(st: AppState, mut v: ui.View<Msg>, p: DaymarkPalette) {
 
 priv fn board_card(mut v: ui.View<Msg>, p: DaymarkPalette, t: PlannerTask, source: str, lane: u64, ink: ui.Color) {
     let done = t.status == "done"
-    v.col("${t.note_id}:${t.line_index}", ui.Box {
+    v.col_at(t.note_id, t.line_index, ui.Box {
         gap: 9.0, pad: ui.Insets.all(12.0),
         style: v.style(ui.Style { bg: .Some(p.surface), border: .Some(p.border), border_w: 1.0, radius: 10.0 })
     }) { mut v =>
@@ -242,11 +242,9 @@ priv fn board_card(mut v: ui.View<Msg>, p: DaymarkPalette, t: PlannerTask, sourc
             v.row("badges", ui.Box { gap: 5.0 }) { mut v => task_badges(mut v, p, t, true) }
         }
         if !t.due.is_empty() || t.recurrence.is_some() {
-            let info = t.due.clone()
-            if t.recurrence is .Some(rule) {
-                if !info.is_empty() { info.push("   ") }
-                info.push(repeat_label(rule))
-            }
+            let info = if t.recurrence is .Some(rule) {
+                if t.due.is_empty() { repeat_label(rule) } else { "${t.due} ${repeat_label(rule)}" }
+            } else { t.due.clone() }
             v.text_box("detail", info, .Fill, .Hug, label_style(mut v, p.text_muted, 12.0, ui.FACE_MEDIUM))
         }
         v.row("move", ui.Box { align: .Center, gap: 6.0 }) { mut v =>
@@ -260,21 +258,21 @@ priv fn board_card(mut v: ui.View<Msg>, p: DaymarkPalette, t: PlannerTask, sourc
 }
 
 priv fn board(st: AppState, mut v: ui.View<Msg>, p: DaymarkPalette) {
-    let projects = Vec.new<u64>()
-    for i in 0..st.notes.len() { if st.notes[i].kind == "project" { projects.push(i) } }
-    if projects.is_empty() {
+    let projects = 0u64
+    for note in st.notes { if note.kind == "project" { projects += 1 } }
+    if projects == 0 {
         v.text("empty", "Add a project note with Markdown tasks to start your board.", label_style(mut v, p.text_muted, 15.0, ui.FACE_MEDIUM))
         return
     }
     let width = planner_width(st, v.vp().w)
     let track = ui.GridTrack.fr(1.0)
-    let tracks = Vec.new<ui.GridTrack>()
-    tracks.push(track)
-    if width >= 660.0 && projects.len() > 1 { tracks.push(track) }
-    if width >= 1040.0 && projects.len() > 2 { tracks.push(track) }
+    let tracks = [track, track, track]
+    let cols = if width >= 1040.0 && projects > 2 { 3u64 } else if width >= 660.0 && projects > 1 { 2u64 } else { 1u64 }
     v.scroll("projects", ui.Box { h: .Fixed(100.0) }) { mut v =>
-        v.grid("summaries", ui.Box { gap: 10.0 }, tracks.view_of()) { mut v =>
-            for i in projects { project_summary(st, mut v, p, i) }
+        v.grid("summaries", ui.Box { gap: 10.0 }, tracks[0..cols]) { mut v =>
+            for i in 0..st.notes.len() {
+                if st.notes[i].kind == "project" { project_summary(st, mut v, p, i) }
+            }
         }
     }
     if width >= 760.0 {
@@ -282,7 +280,7 @@ priv fn board(st: AppState, mut v: ui.View<Msg>, p: DaymarkPalette) {
     } else {
         v.col("filters", ui.Box { gap: 8.0 }) { mut v => board_filters(st, mut v, p) }
     }
-    let columns = board_columns(st)
+    let counts = board_counts(st)
     v.row("board", ui.Box { h: .Fill, gap: 12.0 }) { mut v =>
         let inks = [p.wikilink, p.accent, p.mention, p.success]
         for i in 0..COLUMNS.len() {
@@ -294,11 +292,16 @@ priv fn board(st: AppState, mut v: ui.View<Msg>, p: DaymarkPalette) {
                     v.rect("dot", ui.Box { w: .Fixed(8.0), h: .Fixed(8.0), style: v.style(ui.Style { bg: .Some(inks[i]), radius: 4.0 }) })
                     v.text("section", COLUMNS[i], label_style(mut v, p.heading, 15.0, ui.FACE_SEMIBOLD))
                     v.space()
-                    v.text("count", "${columns[i].len()}", label_style(mut v, p.text_muted, 13.0, ui.FACE_MEDIUM))
+                    v.text("count", "${counts[i]}", label_style(mut v, p.text_muted, 13.0, ui.FACE_MEDIUM))
                 }
                 v.scroll("cards", ui.Box { h: .Fill, gap: 10.0 }) { mut v =>
-                    for card in columns[i] {
-                        board_card(mut v, p, st.plans[card.note].tasks[card.task], st.notes[card.note].title, i, inks[i])
+                    for j in 0..st.notes.len() {
+                        if st.notes[j].kind != "project" { continue }
+                        for t in st.plans[j].tasks {
+                            if board_lane(t, st.board_filter) == .Some(i) {
+                                board_card(mut v, p, t, st.notes[j].title, i, inks[i])
+                            }
+                        }
                     }
                 }
             }
