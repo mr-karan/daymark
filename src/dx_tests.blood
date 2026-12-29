@@ -1,0 +1,196 @@
+namespace daymark
+
+test "MCP structured tasks, project summaries and workspace counts agree" {
+    provide { std.sys.MemFs, std.sys.Clock.Fixed } {
+        let db = WorkspaceStore.open_memory()?
+        defer WorkspaceStore.close(move db)
+        let _ = db.save_note("projects/A B", "project", "Café Map", "## Active\r\n- [x] Pack\r\n## Later\r\nNotes\r\n", 1)?
+        let s = new_session(false)?
+        let _ = ready_session(mut s)?
+        let card = call_rpc(mut s, mut db, "card_update", r#"{"note_id":"projects/A B","color":"sky","archived":true,"pinned":true}"#)?
+        assert card.contains("\"pinned\":true") && card.contains("\"color\":\"sky\"")
+        assert call_rpc(mut s, mut db, "card_update", r#"{"note_id":"projects/A B","pinned":false,"color":"bad"}"#)?.contains("\"isError\":true")
+        let args = r#"{"note_id":"projects/A B","text":"Meet @bea #trip","due":"2026-12-28","every":"week","priority":3,"time_range":"09:00-10:00","section":"Active"}"#
+        assert call_rpc(mut s, mut db, "task_create", args)?.contains("\"rev\":2")
+        let .Some(n) = db.get_note("projects/A B")? else { assert false; return }
+        assert n.pinned && n.archived && n.color == "sky"
+        assert n.body == "## Active\r\n- [x] Pack\r\n- [ ] 09:00-10:00 Meet @bea #trip !!! due:2026-12-28 every:week\r\n## Later\r\nNotes\r\n"
+        let summary = call_rpc(mut s, mut db, "project_summary", r#"{"note_id":"projects/A B"}"#)?
+        assert summary.contains("\"completion_pct\":50") && summary.contains("\"today\":1")
+        assert summary.contains("\"people\":[\"bea\"]") && summary.contains("\"tags\":[\"trip\"]")
+        let hits = call_rpc(mut s, mut db, "omnisearch", r#"{"query":"cafe -cancelled"}"#)?
+        assert hits.contains("\"id\":\"projects/A B\"") && hits.contains("\"ranges\":[{")
+        let stats = call_rpc(mut s, mut db, "workspace_stats", "{}")?
+        assert stats.contains("\"revisions\":2") && stats.contains("\"archived\":1") && stats.contains("\"today_tasks\":1")
+        assert resource_text(mut db, "daymark://note/projects%2FA%20B", "2026-12-28")?.contains("Meet @bea")
+        assert resource_text(mut db, "daymark://tasks/open", "2026-12-28")?.contains("\"priority\":\"High\"")
+        assert (try resource_text(mut db, "daymark://note/nope", "2026-12-28")) is .Err(.NotFound)
+    }
+}
+
+test "invalid structured task fields leave today missing and valid tasks create a section once" {
+    provide { std.sys.MemFs, std.sys.Clock.Fixed } {
+        let db = WorkspaceStore.open_memory()?
+        defer WorkspaceStore.close(move db)
+        let s = new_session(false)?
+        let _ = ready_session(mut s)?
+        for field in [r#""priority":0"#, r#""priority":4"#, r#""due":"2026-02-30""#, r#""every":"year""#,
+            r#""time_range":"12:01-12:00""#, r#""section":"bad\nline""#] {
+            let result = call_rpc(mut s, mut db, "task_create", "{\"note_id\":\"today\",\"text\":\"Work\",$field}")?
+            assert result.contains("\"isError\":true")
+        }
+        for token in ["due:2026-12-30", "@2026-12-30", ">2026-12-30"] {
+            let args = "{\"note_id\":\"today\",\"text\":\"Work $token\",\"due\":\"2026-12-29\"}"
+            assert call_rpc(mut s, mut db, "task_create", args)?.contains("\"isError\":true")
+        }
+        assert db.all_notes()?.is_empty()
+        for text in ["A", "B"] {
+            let _ = call_rpc(mut s, mut db, "task_create", "{\"note_id\":\"today\",\"text\":\"$text\",\"section\":\"Inbox\"}")?
+        }
+        assert db.get_note("daily/2026-12-28")? is .Some(n) && n.body == "# 2026-12-28\n\n## Inbox\n- [ ] A\n- [ ] B\n"
+    }
+}
+
+test "help keyboard and pointer actions copy setup commands without editing the note" {
+    let st = sample_state()
+    let before = st.editor.to_text()
+    let sh = ui.Window.headless(.Dark)
+    let w = ui.Scene.open<Msg>(640, 1280.0, 820.0)
+    let text = ui.OutlineText { advance: 8.5 }
+    let _ = w.step_with(st, mut sh, text, draw_app)
+    focus_input(mut w, mut st)
+    w.input_with(mut st, .Key { key: .Char { ch: 47 }, mods: ui.Mods { cmd: true } }, draw_app, on_msg)
+    assert st.overlay == .Help(.Shortcuts)
+    let panel = ui.key("studio").child("overlay").child("panel")
+    let _ = w.step_with(st, mut sh, text, draw_app)
+    click_node(mut w, mut st, panel.child("heading").child("Agent Setup"))
+    assert st.overlay == .Help(.Agent)
+    let _ = w.step_with(st, mut sh, text, draw_app)
+    click_node(mut w, mut st, panel.child("setup").child("Print a read-only configuration").child("command").child("copy"))
+    assert st.pending.len() == 1 && st.pending[0] is .CopyClipboard(command) && command == "daymark mcp setup --read-only"
+    w.input_with(mut st, .Key { key: .Escape }, draw_app, on_msg)
+    assert st.overlay == .Closed && st.editor.to_text() == before
+    let _ = w.step_with(st, mut sh, text, draw_app)
+    click_node(mut w, mut st, ui.key("studio").child("panes").child("sidebar").child("help"))
+    assert st.overlay == .Help(.Shortcuts)
+    let _ = w.step_with(st, mut sh, text, draw_app)
+    click_node(mut w, mut st, panel.child("heading").child("close"))
+    assert st.overlay == .Closed
+}
+
+test "rebuilding a missing index restores full-text search and preserves revision history" {
+    provide { std.sys.MemFs } {
+        let db = WorkspaceStore.open_memory()?
+        defer WorkspaceStore.close(move db)
+        let _ = db.save_note("a", "note", "Pack", "café \"orchid\" 🌱", 1)?
+        let _ = db.save_note("b", "note", "", "---", 2)?
+        check_index(mut db.db)?
+        let _ = db.db.exec("DROP TABLE notes_fts")?
+        assert (try check_index(mut db.db)) is .Err(_)
+        rebuild_index(mut db.db)?
+        check_index(mut db.db)?
+        assert db.fts_search("orchid", 10)?.len() == 1
+        assert db.get_note("a")? is .Some(n) && n.rev == 1 && n.body == "café \"orchid\" 🌱"
+        assert db.list_revisions("a")?.len() == 1
+        let _ = db.save_note("a", "note", "Pack", "fern", 3)?
+        check_index(mut db.db)?
+        assert db.fts_search("orchid", 10)?.is_empty() && db.fts_search("fern", 10)?.len() == 1
+    }
+}
+
+test "MCP card updates refresh the live desktop without touching a dirty draft" {
+    provide { std.sys.MemFs, std.sys.Clock.Fixed } {
+        let db = WorkspaceStore.open_memory()?
+        defer WorkspaceStore.close(move db)
+        let st = sample_state()
+        let _ = db.save_note("n", "note", "Note", "old", 1)?
+        load_notes(mut db, mut st)?
+        open_note(mut db, mut st, "n")?
+        db.publish_ui_state(snapshot(st, 1))?
+        st.editor.select_all()
+        let _ = reduce(mut st, .Input("draft"))
+        let s = new_session(false)?
+        let _ = ready_session(mut s)?
+        for _ in 0..2 {
+            assert call_rpc(mut s, mut db, "card_update", r#"{"note_id":"n","pinned":true}"#)?.contains("\"pinned\":true")
+        }
+        let commands = db.poll_pending_commands()?
+        assert commands.len() == 1
+        run_control(mut db, mut st, commands[0], "", 2)?
+        assert st.notes[0].pinned && st.notes[0].rev == 1
+        assert st.dirty_since_save && st.editor.to_text() == "draft"
+    }
+}
+
+test "CLI flags stay scoped to the selected command" {
+    assert parse_options(["publish", "--help"]) is .Some(long) && long.command is .Help
+    assert parse_options(["publish", "-h"]) is .Some(short) && short.command is .Help
+    assert parse_options(["doctor", "--repair"]) is .Some(d) && d.repair
+    assert parse_options(["stats", "--json"]) is .Some(s) && s.json
+    assert parse_options(["mcp", "setup", "--read-only", "--format", "codex"]) is .Some(c) && c.format == "codex" && c.read_only
+    assert parse_options(["mcp", "setup", "--format", "invalid"]).is_none()
+    assert parse_options(["stats", "--repair"]).is_none()
+    assert parse_options(["doctor", "--json"]).is_none()
+    assert parse_options(["completions", "invalid"]).is_none()
+    assert parse_options(["--help-ui", "--themes"]).is_none()
+}
+
+test "agent commands switch view and theme while Agent Setup is open" {
+    provide { std.sys.MemFs } {
+        let db = WorkspaceStore.open_memory()?
+        defer WorkspaceStore.close(move db)
+        let st = sample_state()
+        let _ = db.enqueue_agent_command("switch_view", r#"{"view":"board"}"#, 1)?
+        let _ = db.enqueue_agent_command("set_theme", r#"{"slug":"nord"}"#, 2)?
+        let commands = db.poll_pending_commands()?
+        st.overlay = .Help(.Agent)
+        run_control(mut db, mut st, commands[0], "", 3)?
+        assert st.main_view == .Board && st.overlay == .Closed
+        st.overlay = .Help(.Agent)
+        run_control(mut db, mut st, commands[1], "", 4)?
+        assert snapshot(st, 4).theme_slug == "nord" && st.overlay == .Closed
+    }
+}
+
+test "doctor and stats reject a missing workspace without creating it" {
+    provide { std.sys.MemFs, std.sys.SystemEnv, std.sys.Clock.Fixed, ui.WindowHost } {
+        for args in [["doctor", "--home", "missing"], ["stats", "--home", "missing"]] {
+            let .Some(opts) = parse_options(args) else { assert false; return }
+            provide { std.sys.Stdio.Capture } {
+                assert workspace(opts)? == 1
+                assert !std.sys.Fs.exists("missing")?
+                assert std.sys.Stdio.Capture.stdout_bytes().is_empty()
+                let errors = std.sys.Stdio.Capture.stderr_bytes()
+                assert std.bytes.to_str(errors.view_of())? == "No Daymark workspace at missing\n"
+            }
+        }
+        provide { std.sys.Stdio.Capture } {
+            assert workspace(Options { command: .Doctor, repair: true, home: "missing" })? == 1
+            assert !std.sys.Fs.exists("missing")?
+        }
+    }
+}
+
+test "doctor and stats inspect v3 notes without migrating the workspace" {
+    provide { std.sys.SystemFs, std.sys.SystemEnv, std.sys.Clock.Fixed, std.sys.Stdio.Capture, ui.WindowHost } {
+        let tmp = std.r#test.TempDir.with_prefix("daymark-inspect")?
+        defer std.r#test.TempDir.close_quiet(move tmp)
+        let home = tmp.path()
+        let path = "$home/daymark.sqlite"
+        {
+            let db = bsqlite.Database.open_rw(path)?
+            defer bsqlite.Database.close(move db)
+            daymark_store.create_workspace_tables(mut db)?
+            daymark_store.create_control_tables(mut db)?
+            let _ = db.exec("ALTER TABLE ui_state ADD COLUMN running INTEGER NOT NULL DEFAULT 1; ALTER TABLE notes ADD COLUMN id_lower TEXT; CREATE UNIQUE INDEX notes_by_lower ON notes(id_lower); PRAGMA user_version=3")?
+            let _ = db.exec("INSERT INTO notes VALUES('River','note','River','orchid',42,7,'river')")?
+        }
+        for opts in [Options { command: .Doctor, home: home.clone() }, Options { command: .Stats, home, json: true }] {
+            assert workspace(opts)? == 0
+            let reader = bsqlite.Database.open(path)?
+            defer bsqlite.Database.close(move reader)
+            assert store_pragma(mut reader, "PRAGMA user_version")? == 3
+        }
+        assert std.sys.Stdio.Capture.stdout_text()?.contains("\"notes\":1")
+    }
+}

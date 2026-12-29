@@ -1,0 +1,52 @@
+namespace daymark
+
+// Runs inside a read transaction so notes, docsize, and MATCH queries share one snapshot.
+priv fn check_index(mut db: bsqlite.Database) needs { std.sys.Fs } fails { bsqlite.Error } {
+    let notes = db.query("SELECT rowid,title,body FROM notes ORDER BY rowid")?
+    let sizes = db.query("SELECT id,hex(sz) FROM notes_fts_docsize ORDER BY id")?
+    if notes.len() != sizes.len() { fail bsqlite.Error.Corrupt }
+    let expected = bsqlite.Database.open_memory_rw()?
+    defer bsqlite.Database.close(move expected)
+    let _ = expected.exec("CREATE VIRTUAL TABLE ref_fts USING fts5(title,body)")?
+    for i in 0..notes.len() {
+        let row = notes.rows[i]
+        let id = store_int(row, 0)?
+        if id != store_int(sizes.rows[i], 0)? { fail bsqlite.Error.Corrupt }
+        let _ = expected.exec_params("INSERT INTO ref_fts(rowid,title,body) VALUES(?,?,?)", row.vals.view_of())?
+        let counts = expected.query_params("SELECT hex(sz) FROM ref_fts_docsize WHERE id=?", [.Int(id)])?
+        if counts.is_empty() || store_text(counts.rows[0], 0)? != store_text(sizes.rows[i], 1)? { fail bsqlite.Error.Corrupt }
+        for col in [1u64, 2u64] {
+            let field = if col == 1 { "title" } else { "body" }
+            let literal = store_text(row, col)?.replace("\"", "\"\"")
+            let args: Vec<bsqlite.OwnedVal> = [bsqlite.OwnedVal.text("\"$literal\""), .Int(id)]
+            let clause = "WHERE $field MATCH ? AND rowid=?"
+            if db.query_params("SELECT rowid FROM notes_fts $clause", args.view_of())?.is_empty() {
+                // Punctuation-only fields legitimately produce no tokens.
+                if !expected.query_params("SELECT rowid FROM ref_fts $clause", args.view_of())?.is_empty() {
+                    fail bsqlite.Error.Corrupt
+                }
+            }
+        }
+    }
+}
+
+priv fn rebuild_index(mut db: bsqlite.Database) needs { std.sys.Fs } fails { bsqlite.Error } {
+    db.transaction_immediate(|mut tx: bsqlite.Database| {
+        let ddl = tx.query("SELECT sql FROM sqlite_schema WHERE name='notes_fts'")?
+        if !ddl.is_empty() {
+            if store_text(ddl.rows[0], 0)? != daymark_store.FTS_SCHEMA { fail bsqlite.Error.Mismatch }
+            match (try tx.exec("INSERT INTO notes_fts(notes_fts) VALUES('rebuild')")) {
+                .Ok(_) => {
+                    let _ = tx.exec("INSERT INTO notes_fts(notes_fts,rank) VALUES('integrity-check',1)")?
+                    return
+                }
+                .Err(.Unsupported) => {}
+                .Err(e) => fail e
+            }
+            let _ = tx.exec("DROP TABLE notes_fts")?
+        }
+        let _ = tx.exec(daymark_store.FTS_SCHEMA)?
+        let _ = tx.exec("INSERT INTO notes_fts(rowid,title,body) SELECT rowid,title,body FROM notes")?
+        check_index(mut tx)?
+    })?
+}

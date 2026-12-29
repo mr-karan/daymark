@@ -252,6 +252,7 @@ priv fn navigate_link(mut st: AppState, raw: str) -> ReduceEffect {
 }
 
 pub fn reduce(mut st: AppState, move msg: Msg) -> ReduceEffect {
+    if st.overlay is .Help(_) && !(msg is .Dismiss | .Help(_) | .CopyCommand(_) | .Quit) { return .None }
     if st.editor_mode == .Read {
         if msg is .Input(_) | .Copy | .Cut | .Paste | .Cursor(_, _) | .EditorDown(_, _) |
             .SelectWord(_) | .SelectLine(_) | .EditorDrag(_) | .EditorUp | .Toggle(_) |
@@ -426,6 +427,8 @@ pub fn reduce(mut st: AppState, move msg: Msg) -> ReduceEffect {
                 effect = .SaveActive
             }
         }
+        .Help(tab) => st.overlay = .Help(tab)
+        .CopyCommand(text) => return .CopyClipboard(move text)
         .Dismiss => {
             if st.slash.is_some() { st.slash = .None }
             else if st.main_view == .Cards && st.overlay == .Closed { st.card_draft = .None }

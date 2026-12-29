@@ -13,6 +13,11 @@ priv enum Command {
     Studio
     Mcp
     Setup
+    Help
+    Prompt
+    Doctor
+    Stats
+    Completions(str)
     Ctl
     Version
     Bench(u64)
@@ -34,6 +39,9 @@ priv struct Options {
     palette_init: str = ""
     note_init: str = ""
     stats: bool = false
+    repair: bool = false
+    json: bool = false
+    format: str = "json"
     control: Vec<str> = []
     overlay: Overlay = .Closed
     png: str = ""
@@ -58,21 +66,49 @@ priv fn parse_options(args: [str]) -> Option<Options> {
             i += 1
             continue
         }
+        if flag == "--help" || flag == "-h" { return .Some(Options { command: .Help }) }
         if opts.command is .Ctl { opts.control.push(flag.clone()); continue }
         if flag == "publish" {
             if !(opts.command is .Studio) { return .None }
+            if i < args.len && (args[i] == "--help" || args[i] == "-h") { return .Some(Options { command: .Help }) }
             let .Some(site) = parse_publish(args[i..args.len]) else { return .None }
             opts.command = .Publish(site)
             break
         }
+        if flag == "--read-only" { opts.read_only = true; continue }
+        if opts.command is .Mcp && flag == "setup" { opts.command = .Setup; continue }
+        if opts.command is .Mcp && flag == "prompt" { opts.command = .Prompt; continue }
+        if opts.command is .Setup && flag == "--format" {
+            if i == args.len { return .None }
+            opts.format = match args[i] {
+                "claude" | "codex" | "cursor" | "opencode" | "json" => args[i].clone()
+                _ => return .None
+            }
+            i += 1
+            continue
+        }
+        if opts.command is .Doctor && flag == "--repair" { opts.repair = true; continue }
+        if opts.command is .Stats && flag == "--json" { opts.json = true; continue }
+        if !(opts.command is .Studio) { return .None }
+        if flag == "doctor" { opts.command = .Doctor; continue }
+        if flag == "stats" { opts.command = .Stats; continue }
         if flag == "ctl" { opts.command = .Ctl; continue }
         if flag == "mcp" { opts.command = .Mcp; continue }
-        if flag == "setup" && opts.command is .Mcp { opts.command = .Setup; continue }
+        if flag == "completions" {
+            if i == args.len { return .None }
+            opts.command = match args[i] {
+                "zsh" | "bash" | "fish" => .Completions(args[i].clone())
+                _ => return .None
+            }
+            i += 1
+            continue
+        }
         if flag == "--read" { opts.read_mode = true; continue }
         if flag == "--live" { opts.live_override = .Some(true); continue }
         if flag == "--source" { opts.live_override = .Some(false); continue }
-        if flag == "--read-only" { opts.read_only = true; continue }
         let overlay: Overlay = match flag {
+            "--help-ui" => .Help(.Shortcuts)
+            "--agent-setup" => .Help(.Agent)
             "--themes" => .Themes
             "--capture" => .Capture
             "--palette" => .Search
@@ -88,7 +124,7 @@ priv fn parse_options(args: [str]) -> Option<Options> {
             }
             continue
         }
-        if flag == "--version" { opts.command = .Version; continue }
+        if flag == "--version" || flag == "-v" { opts.command = .Version; continue }
         if flag == "--bench" {
             let n = 7u64
             if i < args.len && !args[i].starts_with("--") {
@@ -136,20 +172,30 @@ priv fn local_ms(zone: time.TimeZone, now: i64) -> i64 {
 
 priv fn workspace(opts: Options) -> u8 needs { std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Stdio, ui.WindowHost } fails { bsqlite.Error } {
     let home = opts.home
-    if opts.read_only {
-        let exists = std.sys.Fs.exists("$home/daymark.sqlite") catch { _ => fail bsqlite.Error.Io }
+    let db_path = "$home/daymark.sqlite"
+    let inspect = opts.command is .Doctor | .Stats
+    if inspect || opts.read_only {
+        let exists = std.sys.Fs.exists(db_path) catch { _ => fail bsqlite.Error.Io }
         if !exists {
+            if inspect {
+                std.sys.Stdio.eprintln("No Daymark workspace at $home")
+                return 1u8
+            }
             let empty = WorkspaceStore.open_memory()?
             defer WorkspaceStore.close(move empty)
             return serve_mcp(mut empty, opts)
         }
-        let db = WorkspaceStore { db: bsqlite.Database.open("$home/daymark.sqlite")?, path: "$home/daymark.sqlite" }
-        defer WorkspaceStore.close(move db)
-        return serve_mcp(mut db, opts)
+    } else {
+        try { std.sys.Fs.make_dir_all(home)? } catch { _ => fail bsqlite.Error.Io }
     }
-    try { std.sys.Fs.make_dir_all(home)? } catch { _ => fail bsqlite.Error.Io }
-    let db = WorkspaceStore.open("$home/daymark.sqlite")?
+    let db = if opts.read_only || (inspect && !opts.repair) {
+        let reader = bsqlite.Database.open(db_path)?
+        errdefer bsqlite.Database.close(move reader)
+        let _ = reader.exec("PRAGMA foreign_keys = ON; PRAGMA trusted_schema = OFF")?
+        WorkspaceStore { db: move reader, path: db_path }
+    } else { WorkspaceStore.open(db_path)? }
     defer WorkspaceStore.close(move db)
+    if opts.read_only { return serve_mcp(mut db, opts) }
     let zone = local_zone()
     let now = std.time.wall_ns() / 1000000
     let today = from_epoch_ms(local_ms(zone, now))
@@ -157,6 +203,12 @@ priv fn workspace(opts: Options) -> u8 needs { std.sys.Clock, std.sys.Env, std.s
         db.seed_demo_workspace(format_iso(today), format_iso(add_days(today, -1)), format_iso(add_days(today, 1)), now)?
     }
     match opts.command {
+        .Doctor => return doctor(mut db, home, opts.repair, now)?
+        .Stats => {
+            let summary = workspace_stats(mut db, format_iso(today))?
+            if opts.json { print_line(std.json.encode<WorkspaceStats>(summary)) }
+            else { print_stats(summary) }
+        }
         .Publish(site) => {
             let count = publish_site(mut db, home, site, std.sys.Env.var("HOME") ?? "") catch {
                 e => {
@@ -197,10 +249,12 @@ priv fn default_home(home: str, xdg: str) -> str {
 pub fn run_main() -> u8 needs { std.sys.Stdio, std.sys.Env, std.sys.Clock, std.sys.Fs, ui.WindowHost } {
     let args = std.os.args()
     let .Some(opts) = parse_options(args.view_of()) else {
-        std.sys.Stdio.eprintln("Usage: daymark [--version | --bench [runs]] [--home dir] [--theme slug] [--read] [--view editor|tasks|review|people|board|cards] [--palette [query] | --revisions | --themes | --capture] [mcp [setup] [--read-only] | ctl state|open|view|theme|capture|screenshot|send ...] [--headless-render png] [--frames n] [--export-md dir | --import-md dir | --backup file]")
-        std.sys.Stdio.eprintln("       daymark [--home dir] publish <out_dir> [--title text] [--base-url url] [--deploy github-pages|cloudflare|netlify|caddy|docker] [--include-daily] [--clean]")
+        std.sys.Stdio.eprintln("Invalid arguments. Run daymark --help for usage.")
         return 2u8
     }
+    if opts.command is .Help { print_line(HELP_TEXT); return 0u8 }
+    if opts.command is .Prompt { print_line(AGENT_PROMPT); return 0u8 }
+    if opts.command is .Completions(shell) { print_line(completions(shell)); return 0u8 }
     if opts.command is .Version { print_line(version_line()); return 0u8 }
     if opts.command is .Bench(runs) { return run_bench(runs) }
     opts.stats = (std.sys.Env.var("DAYMARK_STATS") ?? "") == "1"

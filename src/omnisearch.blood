@@ -1,6 +1,6 @@
 namespace daymark
 
-@derive(Copy, Eq, Show)
+@derive(Copy, Eq, Show, std.Json)
 pub struct MatchRange {
     pub start: u64
     pub end: u64
@@ -8,6 +8,7 @@ pub struct MatchRange {
 
 /// index addresses the original document or editor line. Ranges address
 /// UTF-8 bytes in snippet, while offset is its origin in the source.
+@derive(std.Json)
 pub struct OmniHit {
     pub index: u64
     pub id: str = ""

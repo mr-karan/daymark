@@ -1,0 +1,185 @@
+namespace daymark
+
+@derive(std.Json)
+priv struct WorkspaceStats {
+    notes: u64 = 0
+    notes_by_kind: Map<str, u64> = Map.new<str, u64>()
+    pinned: u64 = 0
+    archived: u64 = 0
+    open_tasks: u64 = 0
+    done_tasks: u64 = 0
+    overdue_tasks: u64 = 0
+    today_tasks: u64 = 0
+    tags: u64 = 0
+    people: u64 = 0
+    revisions: i64
+    schema_version: i64
+}
+
+priv fn workspace_stats(mut db: WorkspaceStore, today: str) -> WorkspaceStats needs { std.sys.Fs } fails { bsqlite.Error } {
+    let stats = WorkspaceStats {
+        revisions: store_pragma(mut db.db, "SELECT count(*) FROM note_revisions")?,
+        schema_version: store_pragma(mut db.db, "PRAGMA user_version")?
+    }
+    let tags = Set.new<str>()
+    let people = Set.new<str>()
+    for note in move db.all_notes()? {
+        stats.notes += 1
+        let count = stats.notes_by_kind.get_cloned(note.kind) ?? 0
+        stats.notes_by_kind.insert(note.kind.clone(), count + 1)
+        if note.pinned { stats.pinned += 1 }
+        if note.archived { stats.archived += 1 }
+        let plan = plan_doc(SearchDoc { id: note.id, title: note.title, kind: note.kind, body: note.body }, today)
+        for task in plan.tasks {
+            if accepts_task(task, .Done) { stats.done_tasks += 1 } else { stats.open_tasks += 1 }
+            if task.overdue { stats.overdue_tasks += 1 }
+            if accepts_task(task, .Due(.Today)) { stats.today_tasks += 1 }
+        }
+        for item in plan.refs {
+            for name in item.names {
+                if name.starts_with("@") { let _ = people.insert(name.clone()) }
+                else { let _ = tags.insert(name.clone()) }
+            }
+        }
+    }
+    stats.tags = tags.len()
+    stats.people = people.len()
+    stats
+}
+
+priv fn print_stats(s: WorkspaceStats) needs { std.sys.Stdio } {
+    print_line("Workspace         Count")
+    print_line("Notes             ${s.notes}")
+    for (kind, count) in s.notes_by_kind.entries() {
+        let label = "  $kind"
+        while label.len() < 17 { label.push(" ") }
+        print_line("$label $count")
+    }
+    print_line("Pinned            ${s.pinned}")
+    print_line("Archived          ${s.archived}")
+    print_line("Open tasks        ${s.open_tasks}")
+    print_line("Done tasks        ${s.done_tasks}")
+    print_line("Overdue           ${s.overdue_tasks}")
+    print_line("Due today         ${s.today_tasks}")
+    print_line("Tags              ${s.tags}")
+    print_line("People            ${s.people}")
+    print_line("Revisions         ${s.revisions}")
+    print_line("Schema version    ${s.schema_version}")
+}
+
+priv fn doctor(mut db: WorkspaceStore, home: str, repair: bool, now: i64) -> u8 needs { std.sys.Fs, std.sys.Stdio } fails { bsqlite.Error } {
+    let integrity = db.db.query("PRAGMA integrity_check")?
+    if integrity.len() != 1 || store_text(integrity.rows[0], 0)? != "ok" {
+        print_line("SQLite integrity check failed. Repair stopped.")
+        return 1u8
+    }
+    print_line("SQLite integrity ok")
+    let issues = 0u64
+    if repair {
+        rebuild_index(mut db.db)?
+        print_line("Rebuilt FTS5 index and verified integrity")
+    } else if (try db.db.transaction(|mut tx: bsqlite.Database| { check_index(mut tx)? })) is .Err(_) {
+        print_line("FTS5 index is inconsistent. Run doctor --repair.")
+        issues += 1
+    } else { print_line("FTS5 integrity ok") }
+    let rows = db.db.query("SELECT id FROM notes")?
+    for row in rows.rows {
+        let id = store_text(row, 0)?
+        if (try validate_note_id(id)) is .Err(_) {
+            print_line("Invalid note ID (${id.len()} bytes)  ${std.json.encode<str>(id)}")
+            issues += 1
+        }
+    }
+    let cutoff = now - 120000
+    if db.read_ui_state()? is .Some(state) && state.running && state.updated_ms < cutoff {
+        if repair {
+            let changed = db.db.exec_params("UPDATE ui_state SET running=0 WHERE singleton=1 AND running=1 AND updated_ms<?", [.Int(cutoff)])?
+            if changed != 0 { print_line("Cleared stale desktop running flag") }
+        } else {
+            print_line("Stale desktop running flag. Run doctor --repair.")
+            issues += 1
+        }
+    }
+    let dir = "$home/themes"
+    if std.sys.Fs.exists(dir) catch { _ => fail bsqlite.Error.Io } {
+        let entries = std.sys.Fs.list(dir) catch { _ => fail bsqlite.Error.Io }
+        let seen = Set.new<str>()
+        for entry in entries {
+            if !(entry.kind is .File) || !entry.name.ends_with(".json") { continue }
+            let path = "$dir/${entry.name}"
+            if custom_theme(path, mut seen).is_none() {
+                print_line("Invalid or duplicate custom theme  $path")
+                issues += 1
+            }
+        }
+    }
+    if issues != 0 { print_line("Unresolved issues  $issues"); return 1u8 }
+    print_line("Workspace healthy")
+    0u8
+}
+
+priv const HELP_TEXT: str = r#"Daymark   Local Markdown notes and planning
+
+Usage   daymark [--home DIR] [command | desktop options]
+
+Desktop
+  --note ID                    Open a note
+  --view editor|tasks|review|people|board|cards
+  --read                       Open in reading mode
+  --live | --source            Show live preview or Markdown source
+  --theme SLUG                 Choose a theme
+  --find TEXT                  Find text in the current note
+  --palette [query]            Search across notes
+  --capture | --themes | --revisions
+  --help-ui | --agent-setup    Show shortcuts or agent setup (Cmd+/ or Ctrl+/)
+
+Workspace
+  doctor [--repair]            Check SQLite, search, note IDs, desktop and themes
+                               Repair rebuilds search and clears stale desktop state
+  stats [--json]               Show workspace counts
+  --export-md DIR              Export Markdown
+  --import-md DIR              Import Markdown
+  --backup FILE                Back up the database
+  publish DIR [--title TEXT] [--base-url URL] [--include-daily] [--clean]
+              [--deploy github-pages|cloudflare|netlify|caddy|docker]
+
+Agents
+  mcp [--read-only]            Serve MCP over stdio
+  mcp setup [--format claude|codex|cursor|opencode|json] [--read-only]
+                               Print client config (default json)
+  mcp prompt                   Print setup instructions for an agent
+  ctl state | open ID | view VIEW | theme SLUG | capture TEXT
+  ctl screenshot NAME.png | send CMD [JSON]
+
+Utilities
+  completions zsh|bash|fish    Print shell completions
+  --headless-render PNG        Render one frame to a file
+  --frames N                   Exit after N frames
+  --bench [runs]               Run benchmarks
+  --home DIR                   Select a workspace
+  -v, --version                Print version
+  -h, --help                   Show this help"#
+
+priv const AGENT_PROMPT: str = r#"Set up Daymark MCP for my agent. Use --read-only unless I explicitly request write access. Do not edit notes during setup.
+
+1. Find daymark on PATH or in /Applications/Daymark.app/Contents/MacOS/Daymark or /opt/daymark/bin/daymark. Resolve the absolute path and run --version. Stop if unavailable.
+2. Locate daymark.sqlite under ~/Library/Application Support/Daymark on macOS or $XDG_DATA_HOME/daymark (default ~/.local/share/daymark) on Linux. Ask if the workspace is unclear.
+3. Run the absolute binary with --home "<absolute workspace>" mcp setup --read-only --format <client>. Choose claude, codex, cursor, opencode, or json for generic MCP clients. Merge only the daymark entry using the client's configuration tools. Keep every other setting.
+4. Connect over stdio. Check tools/list for daymark_workspace_info and verify that only read tools are exposed. Call daymark_workspace_info with {}. Confirm the workspace path and read_only value, then report the version and result."#
+
+priv fn completions(shell: str) -> str {
+    let words = "doctor stats publish mcp setup prompt ctl state open view theme capture screenshot send completions zsh bash fish --home --note --view editor tasks review people board cards --read --live --source --theme --find --palette --capture --themes --revisions --help-ui --agent-setup --repair --json --export-md --import-md --backup --title --base-url --deploy github-pages cloudflare netlify caddy docker --clean --include-daily --read-only --format claude codex cursor opencode json --headless-render --frames --bench --version --help -h -v"
+    match shell {
+        "bash" => "complete -W '$words' daymark"
+        "zsh" => {
+            let script = "#compdef daymark\n_daymark() {\n  compadd -- $words\n}\n"
+            script.push(r#"if [[ -n ${compstate[context]} ]]; then
+  _daymark "$@"
+else
+  compdef _daymark daymark
+fi"#)
+            script
+        }
+        _ => "complete -c daymark -a '$words'"
+    }
+}

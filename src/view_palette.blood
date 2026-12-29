@@ -106,6 +106,7 @@ priv fn draw_overlay(st: AppState, mut v: ui.View<Msg>, p: DaymarkPalette) {
     }
     let height = std.num.min(v.vp().h - 52.0, panel_height)
     let title = match st.overlay {
+        .Help(_) => "Daymark Help"
         .Search => "Search notes"
         .Capture => "Quick Capture"
         .Rename => "Rename note"
@@ -119,6 +120,7 @@ priv fn draw_overlay(st: AppState, mut v: ui.View<Msg>, p: DaymarkPalette) {
             v.row("heading", ui.Box { align: .Center, gap: 8.0 }) { mut v =>
                 v.text("title", title, label_style(mut v, p.heading, 20.0, ui.FACE_SEMIBOLD))
                 v.space()
+                if st.overlay is .Help(tab) { help_tabs(mut v, p, tab) }
                 if st.overlay == .Search {
                     for label in ["Vault", "In-file"] {
                         let active = (label == "Vault") == (st.palette_scope == .Vault)
@@ -129,6 +131,7 @@ priv fn draw_overlay(st: AppState, mut v: ui.View<Msg>, p: DaymarkPalette) {
                 action(mut v, p, "close", "Close", .Dismiss)
             }
             match st.overlay {
+                .Help(tab) => help_sheet(mut v, p, tab)
                 .Search => picker(st, mut v, p)
                 .Revisions => history(st, mut v, p)
                 .Themes => theme_picker(st, mut v, p)
