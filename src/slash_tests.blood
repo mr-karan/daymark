@@ -47,7 +47,43 @@ test "slash accepts whitespace but ignores paths, dismissed queries, read mode a
     assert st.slash.is_none()
 }
 
-test "slash insertion supports Markdown blocks and expands the workspace template" {
+test "a space immediately after a slash closes the menu" {
+    let st = sample_state()
+    st.editor.set_cursor(Pos { line: 1, col: 0 }, false)
+    let _ = reduce(mut st, .Input("yes /"))
+    assert st.slash.is_some()
+    let _ = reduce(mut st, .Input(" "))
+    assert st.slash.is_none() && st.editor.lines[1] == "yes / "
+}
+
+test "slash blocks separate surrounding text, place the cursor and undo in one step" {
+    let today = sample_state().today
+    let blocks = [
+        ("/code", "```\n\n```", 1u64, 0u64),
+        ("/table", "| Column 1 | Column 2 |\n| --- | --- |\n|  |  |", 2u64, 2u64)
+    ]
+    for (query, block, offset, col) in blocks {
+        for (prefix, suffix, before, after, first) in [
+            ("", "", "", "", 1u64),
+            ("Café ", "", "Café \n", "", 2u64),
+            ("", "尾", "", "\n尾", 1u64),
+            ("Café ", "尾", "Café \n", "\n尾", 2u64)
+        ] {
+            let st = AppState.new(today, "Intro\n$prefix$suffix")
+            st.editor.set_cursor(Pos { line: 1, col: prefix.len() }, false)
+            let _ = reduce(mut st, .Input(query.clone()))
+            let _ = reduce(mut st, .Edit(.Enter, false))
+            assert st.editor.to_text() == "Intro\n$before$block$after"
+            assert st.dirty_since_save && st.slash.is_none()
+            assert st.editor.cursor == Pos { line: first + offset, col }
+            let _ = reduce(mut st, .Edit(.Char { ch: 122 }, false))
+            assert st.editor.to_text() == "Intro\n$prefix$query$suffix"
+            assert st.editor.cursor == Pos { line: 1, col: prefix.len() + query.len() }
+        }
+    }
+}
+
+test "slash insertion expands the workspace template and inline commands" {
     provide { std.sys.MemFs } {
         let db = WorkspaceStore.open_memory()?
         defer WorkspaceStore.close(move db)
@@ -56,7 +92,6 @@ test "slash insertion supports Markdown blocks and expands the workspace templat
         let st = sample_state()
         let pairs = [
             ("/head", "# "), ("/time", "09:00-10:00 "), ("/call", "> "),
-            ("/table", "| Column 1 | Column 2 |\n| --- | --- |\n|  |  |"), ("/code", "```\n\n```"),
             ("/template", "Plan for River on 2026-12-31")
         ]
         for (query, expected) in pairs {
@@ -65,6 +100,24 @@ test "slash insertion supports Markdown blocks and expands the workspace templat
             let _ = reduce(mut st, .Edit(.Enter, false))
             assert st.editor.to_text() == expected && st.dirty_since_save && st.slash.is_none()
         }
+    }
+}
+
+test "control reload keeps the workspace file template for slash insertion" {
+    provide { std.sys.MemFs } {
+        let db = WorkspaceStore.open_memory()?
+        defer WorkspaceStore.close(move db)
+        let st = sample_state()
+        std.sys.Fs.make_dir_all("workspace/templates")?
+        std.sys.write_text("workspace/templates/note.md", "Plan for {{title}}")?
+        let _ = db.save_note("notes/river", "note", "River", "", 1)?
+        open_note(mut db, mut st, "notes/river", "workspace")?
+        let _ = db.enqueue_agent_command("reload", "{}", 2)?
+        let commands = db.poll_pending_commands()?
+        run_control(mut db, mut st, commands[0], "workspace", 3)?
+        let _ = reduce(mut st, .Input("/template"))
+        let _ = reduce(mut st, .Edit(.Enter, false))
+        assert st.editor.to_text() == "Plan for River"
     }
 }
 
