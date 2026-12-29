@@ -55,9 +55,25 @@ remote=http://127.0.0.1:8787
 Use the same remote URL for each run on a device. The local database binds its sync cursor and last synced bodies to that URL. Never replace the server database with a different workspace under the same URL.
 
 - `push` sends locally changed Markdown bodies and deletions. `pull` applies pages after the saved cursor. `sync` runs push followed by pull.
+- If the server rejects a note with HTTP 400 or 413, the command continues with the other notes. It lists rejected IDs in `rejected` and on stderr, then exits with status 1.
 - `status` reports local pending changes and whether the server has entries after the cursor. These can include your own pushes. Only a pull advances the cursor.
 - If both devices edit a note, the server version keeps its ID. Look under `conflicts/` for your local copy. The next push sends that copy. If one device deletes a note while another edits it, the edited text survives.
 - Sync covers note IDs and Markdown bodies. Titles and kinds are inferred on import. Preferences, attachments, and local revision history stay on the device.
+
+## Recover after a server restore
+
+An older server backup can leave clients ahead of the server. Notes deleted since the backup may reappear.
+
+1. Pause sync and close Daymark on every device. Back up each entire client home, including any SQLite WAL files.
+2. Stop the server, restore the backup for this workspace, and restart the server.
+3. On each client, set `home` and `remote` as above. Clear the saved cursor and the last synced copies of your notes. Then sync again.
+
+   ```sh
+   sqlite3 "$home/daymark.sqlite" 'DROP TABLE sync_state; DROP TABLE sync_base;'
+   .build/daymark-sync sync --home "$home" --remote "$remote"
+   ```
+
+4. Check the restored notes and any local copies under `conflicts/` before you resume regular sync.
 
 ## HTTP API
 

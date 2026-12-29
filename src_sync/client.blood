@@ -1,8 +1,9 @@
 namespace daymark_sync
 
-@derive(Copy, std.Json)
+@derive(std.Json)
 pub struct Report {
     pub pushed: u64 = 0
+    pub rejected: Vec<str> = []
     pub pulled: u64 = 0
     pub conflicts: u64 = 0
     pub cursor: i64 = 0
@@ -15,12 +16,15 @@ priv fn valid_change(c: Change) -> bool {
 }
 
 @derive(Copy)
-priv enum PushOutcome { Accepted, Copied, AlreadySynced }
+priv enum PushOutcome { Accepted, Copied, AlreadySynced, Rejected }
 
 priv fn send_one(mut db: bsqlite.Database, w: Write, now: i64) -> PushOutcome needs { std.sys.Fs, Remote } fails { bsqlite.Error, TransportError } {
     let batch: Vec<Write> = [w.clone()]
     let json = std.json.encode<Vec<Write>>(batch)
-    let raw = Remote.request("/v1/push", json)?
+    let raw = Remote.request("/v1/push", json) catch {
+        TransportError.Status(400) | TransportError.Status(413) => return .Rejected
+        _ => ?
+    }
     let reply = std.json.decode<PushResult>(raw) catch { _ => fail TransportError.InvalidResponse }
     if reply.accepted.len() + reply.conflicts.len() != 1 { fail TransportError.InvalidResponse }
     if !reply.accepted.is_empty() {
@@ -92,6 +96,7 @@ pub fn run_client(opt: Options) -> Report needs { std.sys.Fs, std.sys.Clock, Rem
                 .Accepted => report.pushed += 1
                 .Copied => report.conflicts += 1
                 .AlreadySynced => {}
+                .Rejected => report.rejected.push(w.id.clone())
             }
         }
     }

@@ -62,6 +62,7 @@ pub fn changes(path: str, since: i64, limit: i64) -> Page needs { std.sys.Fs } f
     if since < 0 || limit < 1 || limit > 100 { fail bsqlite.Error.Usage }
     let db = bsqlite.Database.open_rw(path)?
     defer bsqlite.Database.close(move db)
+    let _ = db.exec("PRAGMA busy_timeout=5000")?
     let rows = db.query_params("SELECT id,rev,sync_seq,deleted,body,updated_at FROM changes WHERE sync_seq>? ORDER BY sync_seq LIMIT ?", [.Int(since), .Int(limit)])?
     let page = Page { changes: [], next_since: since }
     let size = 0u64
@@ -84,6 +85,7 @@ pub fn push(path: str, writes: [Write]) -> PushResult needs { std.sys.Fs } fails
     }
     let db = bsqlite.Database.open_rw(path)?
     defer bsqlite.Database.close(move db)
+    let _ = db.exec("PRAGMA busy_timeout=5000")?
     db.transaction_immediate(|mut tx: bsqlite.Database| -> PushResult {
         let result = PushResult { accepted: [], conflicts: [] }
         for w in writes {

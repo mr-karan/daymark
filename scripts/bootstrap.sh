@@ -8,6 +8,10 @@ if [[ ! -x "$LIVE_TC_DIR/bin/blood" ]]; then
   echo "bootstrap.sh: missing $LIVE_TC_DIR/bin/blood (run bash scripts/install-toolchain.sh)" >&2
   exit 1
 fi
+if [[ ! -f "$LIVE_TC_DIR/pkg/http/package.blood" ]]; then
+  echo "bootstrap.sh: missing $LIVE_TC_DIR/pkg/http/package.blood (run bash scripts/install-toolchain.sh)" >&2
+  exit 1
+fi
 ln -sfn "$LIVE_TC_DIR/bin/blood" "$BLOOD_LINK"
 
 CUR_VINTAGE="$(BLOOD_TOOLCHAIN=local "$BLOOD_LINK" --version 2>/dev/null | head -n 1 | tr -d '\r' || true)"
@@ -35,10 +39,6 @@ if [[ "${BLOOD_SYNC_PKGS:-0}" == "1" \
       || ! -f "$ROOT/pkg/http/package.blood" \
       || ! -f "$ROOT/pkg/image/package.blood" \
       || "$(cat "$ROOT/pkg/.pkg-revision" 2>/dev/null || true)" != "$BLOOD_PKG_COMMIT" ]]; then
-  if [[ ! -d "$LIVE_TC_DIR/pkg" ]]; then
-    echo "bootstrap.sh: missing $LIVE_TC_DIR/pkg (run bash scripts/install-toolchain.sh)" >&2
-    exit 1
-  fi
   rm -rf "$ROOT/pkg"
   mkdir -p "$ROOT/pkg"
   cp -R "$LIVE_TC_DIR/pkg/." "$ROOT/pkg/"

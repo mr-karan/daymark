@@ -74,9 +74,11 @@ pub fn main() -> u8 {
         let cfg = http.ClientFetchConfig { allow_http: true, allow_private_ips: true }
         provide { http.DnsLookup, http.ClientFetch(cfg), HttpRemote(opt.remote.clone(), opt.token.clone()) } {
             try {
-                let body = std.json.encode<daymark_sync.Report>(daymark_sync.run_client(opt)?)
+                let report = daymark_sync.run_client(opt)?
+                let body = std.json.encode<daymark_sync.Report>(report)
                 std.sys.Stdio.write_out("$body\n")?
-                0u8
+                for id in report.rejected { std.sys.Stdio.eprintln("daymark-sync: rejected note $id") }
+                if report.rejected.is_empty() { 0u8 } else { 1u8 }
             } catch {
                 daymark_sync.TransportError.Status(code) => { std.sys.Stdio.eprintln("daymark-sync: HTTP $code"); 1u8 }
                 daymark_sync.TransportError.Network => { std.sys.Stdio.eprintln("daymark-sync: connection failed"); 1u8 }
