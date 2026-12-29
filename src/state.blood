@@ -201,6 +201,10 @@ pub struct AppState {
     pub ui_rev: u64 = 0
     pub workspace_mark: (u64, i64, i64, i64)
     pub notes_rev: u64 = 0
+    pub indexed_rev: u64 = 0
+    pub daily_indices: Vec<u64> = []
+    pub backlink_target: str = ""
+    pub backlink_indices: Vec<u64> = []
     pub pending: Vec<ReduceEffect> = []
 }
 

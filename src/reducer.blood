@@ -43,7 +43,27 @@ priv fn refresh_link_popup(mut st: AppState) {
     st.link_popup_idx = 0
 }
 
+priv fn sync_note_indexes(mut st: AppState) {
+    if st.indexed_rev != st.notes_rev {
+        st.indexed_rev = st.notes_rev
+        st.daily_indices.clear()
+        let notes = st.notes.view_of()
+        for i in 0..notes.len {
+            if notes[i].kind == "daily" { st.daily_indices.push(i) }
+        }
+        st.daily_indices.sort_by { (a: u64, b: u64) -> std.Ordering => notes[b].id.cmp(notes[a].id) }
+    } else if st.backlink_target == st.active_note_id { return }
+    st.backlink_target = st.active_note_id.clone()
+    st.backlink_indices.clear()
+    for i in 0..st.plans.len() {
+        if st.notes[i].id != st.active_note_id && links_to(st.plans[i].links.items_view(), st.notes.view_of(), st.active_note_id) {
+            st.backlink_indices.push(i)
+        }
+    }
+}
+
 pub fn sync_derived(mut st: AppState) {
+    sync_note_indexes(mut st)
     if st.parsed_rev == st.editor.rev { return }
     let single = st.parsed_rev != std.u64.MAX && st.parsed_rev + 1 == st.editor.rev
     st.parsed_rev = st.editor.rev

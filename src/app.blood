@@ -34,6 +34,7 @@ priv fn load_notes(mut db: WorkspaceStore, mut st: AppState) needs { std.sys.Fs 
     for note in move notes {
         cache_note(mut st, move note, .None)
     }
+    sync_note_indexes(mut st)
     if !st.board_filter.project.is_empty() {
         let found = for note in st.notes {
             if note.kind == "project" && note.id == st.board_filter.project { break true }
@@ -78,6 +79,7 @@ priv fn upsert_cache(mut st: AppState, move note: StoredNote) {
         if st.notes[i].id == note.id { existing = .Some(i); break }
     }
     cache_note(mut st, move note, existing)
+    sync_note_indexes(mut st)
 }
 
 priv fn open_note(mut db: WorkspaceStore, mut st: AppState, raw_id: str, home: str = "") needs { std.sys.Fs } fails { bsqlite.Error } {
@@ -274,7 +276,8 @@ priv fn handle_effect(mut db: WorkspaceStore, mut st: AppState, move effect: Red
             }
             load_notes(mut db, mut st)?
             st.nav_skip_record = true
-            st.nav_forward.clear()
+            st.nav_back.retain { visit => visit.0 != id }
+            st.nav_forward.retain { visit => visit.0 != id }
             let dest = if st.nav_back.try_pop() is .Some((prev, _)) { prev.clone() } else { note_id(st.today) }
             open_note(mut db, mut st, dest, home)?
         }
@@ -307,8 +310,11 @@ priv fn handle_effect(mut db: WorkspaceStore, mut st: AppState, move effect: Red
             select_revision(mut st, index)
         }
         .ExportMd => {
-            let count = db.export_markdown_dir("$home/Export-$now")?
-            st.status_msg = "Exported $count notes to Export-$now"
+            let report = db.export_markdown_report("$home/Export-$now")?
+            st.status_msg = "Exported ${report.notes} notes to Export-$now"
+            if !report.skipped_assets.is_empty() {
+                st.status_msg.push(". Skipped assets: ${std.json.encode<Vec<str>>(report.skipped_assets)}")
+            }
         }
         .BackupDb => {
             db.backup_copy("$home/Backup-$now.sqlite")?

@@ -64,7 +64,7 @@ pub fn WorkspaceStore.rename_note(mut s: WorkspaceStore, raw_old: str, raw_new: 
     let old_id = canonical_note_id(raw_old)
     let new_id = canonical_note_id(raw_new)
     validate_note_id(old_id)?
-    validate_note_id(new_id)?
+    if new_id != old_id { daymark_store.validate_new_note_id(new_id)? }
     s.db.transaction_immediate(|mut tx: bsqlite.Database| -> RenameResult {
         let rows = tx.query_params("SELECT kind,title,body,rev,pinned,archived,color FROM notes WHERE id=?", [bsqlite.OwnedVal.text(old_id)])?
         let .Some(row) = rows.get(0) else { fail bsqlite.Error.NotFound }

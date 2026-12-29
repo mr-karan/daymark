@@ -185,7 +185,6 @@ priv fn run_write(mut st: bsqlite.Statement, mut db: bsqlite.Database) needs { s
 
 priv fn NoteWriter.write(mut w: NoteWriter, mut db: bsqlite.Database, raw_id: str, kind: str, title: str, body: [u8], now_ms: i64, expected_rev: Option<i64>) -> i64 needs { std.sys.Fs } fails { bsqlite.Error, RevisionConflict } {
     let id = canonical_note_id(raw_id)
-    validate_note_id(id)?
     let key = bsqlite.OwnedVal.text(id)
     let lower = bsqlite.OwnedVal.text(std.text.lower(id))
     let last = 0i64
@@ -205,6 +204,8 @@ priv fn NoteWriter.write(mut w: NoteWriter, mut db: bsqlite.Database, raw_id: st
         }
         w.find.reset(mut db)?
     }
+    if last == 0 { daymark_store.validate_new_note_id(id)? }
+    else { validate_note_id(id)? }
     if expected_rev is .Some(expected) && expected != last {
         fail RevisionConflict { expected, actual: last }
     }
@@ -309,7 +310,7 @@ pub fn WorkspaceStore.workspace_watermark(mut s: WorkspaceStore) -> (u64, i64, i
     (store_int(row, 0)?.to_u64(), store_int(row, 1)?, store_int(row, 2)?, store_int(row, 3)?)
 }
 
-priv const NOTE_ORDER: str = "ORDER BY CASE WHEN kind='daily' THEN id END DESC,updated_ms DESC,id ASC"
+priv const NOTE_ORDER: str = "ORDER BY updated_ms DESC,id ASC"
 
 pub fn WorkspaceStore.all_notes(mut s: WorkspaceStore) -> Vec<StoredNote> needs { std.sys.Fs } fails { bsqlite.Error } {
     let sql = note_select(mut s.db)?
@@ -330,7 +331,8 @@ priv fn note_meta(note: StoredNote) -> NoteMeta {
 pub fn WorkspaceStore.list_notes(mut s: WorkspaceStore, kind_filter: Option<str>) -> Vec<NoteMeta> needs { std.sys.Fs } fails { bsqlite.Error } {
     let sql = note_select(mut s.db)?
     let rows = if kind_filter is .Some(kind) {
-        s.db.query_params("$sql WHERE kind=? $NOTE_ORDER", [bsqlite.OwnedVal.text(kind)])?
+        let order = if kind == "daily" { "ORDER BY id DESC" } else { NOTE_ORDER }
+        s.db.query_params("$sql WHERE kind=? $order", [bsqlite.OwnedVal.text(kind)])?
     } else {
         s.db.query("$sql $NOTE_ORDER")?
     }
@@ -453,8 +455,19 @@ priv fn workspace_dir(path: str) -> str {
     if end == 0 { "." } else { path[0..end].clone() }
 }
 
-priv fn copy_asset(src: str, dst: str, asset: str) needs { std.sys.Fs } fails { std.sys.IoError, bsqlite.Error } {
-    if asset.contains("://") || asset.starts_with("data:") { return }
+pub struct MarkdownReport {
+    pub notes: u64
+    pub skipped_assets: Vec<str>
+}
+
+priv struct AssetCopies {
+    src: str
+    dst: str
+    seen: Set<str> = Set.new<str>()
+    skipped: Vec<str> = []
+}
+
+priv fn copy_asset(src: str, dst: str, asset: str, refresh: bool) needs { std.sys.Fs } fails { std.sys.IoError, bsqlite.Error } {
     if !safe_asset_path(asset) { fail bsqlite.Error.Usage }
     let name = if asset.starts_with("assets/") { asset[7..asset.len()].clone() } else { asset.clone() }
     let low = std.text.lower(name)
@@ -462,66 +475,81 @@ priv fn copy_asset(src: str, dst: str, asset: str) needs { std.sys.Fs } fails { 
         if low.ends_with(ext) { break true }
     } else { false }
     if !image_file { return }
-    validate_note_id(name)?
+    daymark_store.validate_new_note_id(name)?
     let parts = name.split("/")
     let from = std.sys.Fs.resolve(src)?
     let to = std.sys.Fs.resolve(dst)?
-    let dirs = "assets"
+    if !(std.sys.Fs.lstat(dst)?.kind is .Dir) { fail bsqlite.Error.Usage }
+    let dir = "$from/assets"
     for i in 0..parts.len() {
-        let dir = "$from/$dirs"
-        match try std.sys.Fs.lstat(dir) {
-            .Ok(m) => if !(m.kind is .Dir) || std.sys.Fs.resolve(dir)? != dir { fail bsqlite.Error.Usage }
-            .Err(e) => { if e.kind is .NotFound { return }; fail e }
-        }
-        if i + 1 < parts.len() { dirs.push("/"); dirs.push(parts[i]) }
+        if !(std.sys.Fs.lstat(dir)?.kind is .Dir) || std.sys.Fs.resolve(dir)? != dir { fail bsqlite.Error.Usage }
+        if i + 1 < parts.len() { dir.push("/"); dir.push(parts[i]) }
     }
-    let source = "$from/assets/$name"
-    if !existing_file(source)? { return }
-    if std.sys.Fs.stat(source)?.len > MAX_IMAGE_BYTES { fail bsqlite.Error.Usage }
-    let bytes = std.sys.Fs.read(source)?
-    site_dir("$to/assets")?
+    let bytes = std.sys.Fs.read_regular_bounded_nofollow("$from/assets/$name", MAX_IMAGE_BYTES)?
     let folder = "$to/assets"
+    site_dir(folder)?
     for i in 0..parts.len() - 1 {
         folder.push("/")
         folder.push(parts[i])
         site_dir(folder)?
     }
     let target = "$to/assets/$name"
-    if existing_file(target)? {
-        if std.sys.Fs.stat(target)?.len != bytes.len() || !std.bytes.eq(std.sys.Fs.read(target)?.view_of(), bytes.view_of()) {
-            fail bsqlite.Error.Usage
-        }
+    if existing_file(target)? && !refresh {
+        let current = std.sys.Fs.read_regular_bounded_nofollow(target, MAX_IMAGE_BYTES)?
+        if !std.bytes.eq(current.view_of(), bytes.view_of()) { fail bsqlite.Error.Usage }
         return
     }
     publish_file(target, bytes.view_of())?
 }
 
-priv fn copy_images(src: str, dst: str, body: str, mut seen: Set<str>) needs { std.sys.Fs } fails { bsqlite.Error } {
+priv fn copy_images(mut copies: AssetCopies, body: str, refresh: bool = false) needs { std.sys.Fs } fails { bsqlite.Error } {
     if !body.contains("![") { return }
-    let fenced = false
+    let fence = ""
+    let ticks = 0u64
     for line in body.split("\n") {
-        if line.trim_start_view().starts_with("```") { fenced = !fenced; continue }
-        if fenced { continue }
+        let trimmed = line.trim_view()
+        let width = fence_width(trimmed)
+        if !fence.is_empty() {
+            if trimmed.starts_with(fence) && width == trimmed.len() { fence = "" }
+            continue
+        }
+        if width > 0 { fence = trimmed[0..width].clone(); ticks = 0; continue }
+        if trimmed.is_empty() { ticks = 0; continue }
         let at = 0u64
         while at < line.len() {
-            let .Ok(start) = try line.find_from("![", at) else { break }
-            at = start + 2
+            let start = at
+            at += 1
+            if line.byte(start) == '`' {
+                while at < line.len() && line.byte(at) == '`' { at += 1 }
+                if ticks == 0 { ticks = at - start }
+                else if ticks == at - start { ticks = 0 }
+                continue
+            }
+            if ticks != 0 || line.byte(start) != '!' || at == line.len() || line.byte(at) != '[' { continue }
+            at += 1
             let wiki = at < line.len() && line.byte(at) == '['
             if !wiki {
-                let .Ok(mid) = try line.find_from("](", at) else { break }
+                let .Ok(mid) = try line.find_from("](", at) else { continue }
                 at = mid + 2
             }
             let close = if wiki { "]]" } else { ")" }
-            let .Ok(end) = try line.find_from(close, at) else { break }
+            let .Ok(end) = try line.find_from(close, at) else { continue }
             at = end + close.len()
             let .Some(img) = parse_image_line(line[start..at]) else { continue }
-            if !seen.insert(img.asset.clone()) { continue }
-            try { copy_asset(src, dst, img.asset)? } catch { std.sys.IoError { .. } => fail bsqlite.Error.Io, _ => ? }
+            if img.asset.contains("://") || img.asset.starts_with("data:") || !copies.seen.insert(img.asset.clone()) { continue }
+            copy_asset(copies.src, copies.dst, img.asset, refresh) catch {
+                std.sys.IoError { .. } | bsqlite.Error.Usage => copies.skipped.push(img.asset.clone())
+                _ => ?
+            }
         }
     }
 }
 
 pub fn WorkspaceStore.export_markdown_dir(mut s: WorkspaceStore, dir: str) -> u64 needs { std.sys.Fs } fails { bsqlite.Error } {
+    s.export_markdown_report(dir)?.notes
+}
+
+pub fn WorkspaceStore.export_markdown_report(mut s: WorkspaceStore, dir: str) -> MarkdownReport needs { std.sys.Fs } fails { bsqlite.Error } {
     if dir.is_empty() { fail bsqlite.Error.Usage }
     try { std.sys.Fs.make_dir_all(dir)? } catch { _ => fail bsqlite.Error.Io }
     let rows = s.db.query("SELECT id,body FROM notes ORDER BY id")?
@@ -529,14 +557,17 @@ pub fn WorkspaceStore.export_markdown_dir(mut s: WorkspaceStore, dir: str) -> u6
     for row in rows.rows {
         if !ids.insert(std.text.lower(store_text(row, 0)?)) { fail bsqlite.Error.Usage }
     }
-    let seen = Set.new<str>()
+    let copies = AssetCopies { src: workspace_dir(s.path), dst: dir.clone() }
     for row in rows.rows {
         let path = markdown_destination(dir, store_text(row, 0)?)?
         let body = store_text(row, 1)?
-        if !s.path.is_empty() { copy_images(workspace_dir(s.path), dir, body, mut seen)? }
+        if !s.path.is_empty() && body.contains("![") {
+            let refresh = (try std.sys.Fs.lstat(path)) is .Ok(meta) && meta.kind is .File
+            copy_images(mut copies, body, refresh)?
+        }
         try { publish_file(path, body)? } catch { _ => fail bsqlite.Error.Io }
     }
-    rows.len()
+    MarkdownReport { notes: rows.len(), skipped_assets: copies.skipped }
 }
 
 priv fn import_folder(mut items: Vec<BatchNoteInput>, mut ids: Set<str>, path: str, prefix: str, root_ok: bool) needs { std.sys.Fs } fails { bsqlite.Error } {
@@ -570,19 +601,23 @@ priv fn import_folder(mut items: Vec<BatchNoteInput>, mut ids: Set<str>, path: s
 }
 
 pub fn WorkspaceStore.import_markdown_dir(mut s: WorkspaceStore, dir: str, now_ms: i64) -> u64 needs { std.sys.Fs } fails { bsqlite.Error } {
+    s.import_markdown_report(dir, now_ms)?.notes
+}
+
+pub fn WorkspaceStore.import_markdown_report(mut s: WorkspaceStore, dir: str, now_ms: i64) -> MarkdownReport needs { std.sys.Fs } fails { bsqlite.Error } {
     if dir.is_empty() { fail bsqlite.Error.Usage }
     let root = try { std.sys.Fs.resolve(dir)? } catch { std.sys.IoError { .. } => fail bsqlite.Error.Io }
     let items = Vec.new<BatchNoteInput>()
     let ids = Set.new<str>()
     import_folder(mut items, mut ids, root, "", true)?
-    if !s.path.is_empty() {
-        let seen = Set.new<str>()
-        for item in items { copy_images(root, workspace_dir(s.path), item.body, mut seen)? }
-    }
     s.save_notes_batch(items.view_of(), now_ms) catch {
         RevisionConflict { .. } => fail bsqlite.Error.Busy, _ => ?
     }
-    items.len()
+    let copies = AssetCopies { src: root, dst: workspace_dir(s.path) }
+    if !s.path.is_empty() {
+        for item in items { copy_images(mut copies, item.body)? }
+    }
+    MarkdownReport { notes: items.len(), skipped_assets: copies.skipped }
 }
 
 pub fn WorkspaceStore.seed_demo_workspace(mut s: WorkspaceStore, today_iso: str, yesterday_iso: str, tomorrow_iso: str, now_ms: i64) needs { std.sys.Fs } fails { bsqlite.Error } {

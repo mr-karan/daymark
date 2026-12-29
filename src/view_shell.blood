@@ -78,7 +78,10 @@ priv fn note_section(st: AppState, mut v: ui.View<Msg>, p: DaymarkPalette, kind:
         v.row("header", ui.Box { pad: ui.Insets.xy(10.0, 5.0) }) { mut v =>
             v.text("label", heading, label_style(mut v, p.text_subtle, 11.0, ui.FACE_SEMIBOLD))
         }
-        for i in 0..st.notes.len() {
+        let daily = kind == "daily"
+        let count = if daily { st.daily_indices.len() } else { st.notes.len() }
+        for row in 0..count {
+            let i = if daily { st.daily_indices[row] } else { row }
             let n = st.notes[i]
             if n.kind != kind { continue }
             let active = st.main_view == .Editor && n.id == st.active_note_id

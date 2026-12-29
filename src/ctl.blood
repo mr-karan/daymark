@@ -13,7 +13,7 @@ priv struct Control {
 
 priv fn screenshot_name(name: str) -> bool {
     if name.len() <= 4 || name.len() > 128 || !name.ends_with(".png") || name.starts_with(".") { return false }
-    !name.contains("/") && (try validate_note_id(name)) is .Ok(_)
+    !name.contains("/") && (try daymark_store.validate_new_note_id(name)) is .Ok(_)
 }
 
 priv fn screenshot_target(home: str, payload: str) -> str needs { std.sys.Fs } fails { bsqlite.Error } {

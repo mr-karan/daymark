@@ -9,6 +9,10 @@ priv fn print_line(line: str) needs { std.sys.Stdio } {
     if (try std.sys.Stdio.write_out(buf.view_of())) is .Err(e) { std.sys.Stdio.eprintln(e.kind.message()) }
 }
 
+priv fn report_skipped_assets(report: MarkdownReport) needs { std.sys.Stdio } {
+    for name in report.skipped_assets { std.sys.Stdio.eprintln("Skipped asset: ${std.json.encode<str>(name)}") }
+}
+
 priv enum Command {
     Studio
     Mcp
@@ -120,7 +124,7 @@ priv fn parse_options(args: [str]) -> Option<Options> {
         if overlay != .Closed {
             if opts.overlay != .Closed { return .None }
             opts.overlay = overlay
-            if overlay == .Search && i < args.len && !args[i].starts_with("-") {
+            if overlay == .Search && i < args.len && !args[i].starts_with("--") && !(args[i] is "-h" | "-v") {
                 opts.palette_init = args[i].clone()
                 i += 1
             }
@@ -137,7 +141,7 @@ priv fn parse_options(args: [str]) -> Option<Options> {
             opts.command = .Bench(n)
             continue
         }
-        if i == args.len || args[i].is_empty() || args[i].starts_with("-") { return .None }
+        if i == args.len || args[i].is_empty() || (flag != "--find" && args[i].starts_with("-")) { return .None }
         let value = args[i]
         i += 1
         if flag == "--view" {
@@ -233,12 +237,14 @@ priv fn workspace(opts: Options) -> u8 needs { std.sys.Clock, std.sys.Env, std.s
             print_line("Published $count notes to ${site.out_dir}")
         }
         .Export(path) => {
-            let count = db.export_markdown_dir(path)?
-            print_line("Exported $count notes to $path")
+            let report = db.export_markdown_report(path)?
+            report_skipped_assets(report)
+            print_line("Exported ${report.notes} notes to $path")
         }
         .Import(path) => {
-            let count = db.import_markdown_dir(path, now)?
-            print_line("Imported $count notes from $path")
+            let report = db.import_markdown_report(path, now)?
+            report_skipped_assets(report)
+            print_line("Imported ${report.notes} notes from $path")
         }
         .Backup(path) => { db.backup_copy(path)?; print_line("Backed up to $path") }
         .Mcp => return serve_mcp(mut db, opts)
