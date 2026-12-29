@@ -351,8 +351,11 @@ pub fn reduce(mut st: AppState, move msg: Msg) -> ReduceEffect {
             filter_notes(mut st, query)
         }
         .InsertLink => if st.overlay == .Search && st.palette_scope == .Vault && st.palette_selected < st.palette_results.len() {
-            let id = st.palette_results[st.palette_selected].id
-            st.editor.insert_text("[[$id]]")
+            let hit = st.palette_results[st.palette_selected]
+            let use_title = hit.id.contains("#") && !hit.title.contains("#") && !hit.title.contains("|") &&
+                !hit.title.contains("]]") && (resolve_link_target(hit.title, st.notes.view_of()) ?? "") == hit.id
+            let target = if use_title { hit.title } else { hit.id }
+            st.editor.insert_text("[[$target]]")
             st.overlay = .Closed
             st.main_view = .Editor
             refresh_link_popup(mut st)

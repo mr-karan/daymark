@@ -133,3 +133,83 @@ test "a hash in a filename is searchable as text but is not a note tag" {
     assert omnisearch(mut m, docs.view_of(), "#summer", 1).is_empty()
     assert omnisearch(mut m, docs.view_of(), "summer", 1)[0].section == "id"
 }
+
+test "case folding preserves original Cyrillic, Greek and Latin highlights" {
+    let m = fuzzy.Matcher.new(.Smart)
+    let lines: Vec<str> = ["Москва", "Αθήνα", "Ľubica"]
+    let queries: Vec<str> = ["москва", "αθήνα", "ľubica"]
+    for i in 0..lines.len() {
+        let hits = search_in_file(mut m, lines.view_of(), queries[i], 1)
+        assert hits.len() == 1 && hits[0].index == i
+        assert hits[0].ranges.len() == 1
+        let r = hits[0].ranges[0]
+        assert hits[0].snippet[r.start..r.end] == lines[i]
+    }
+}
+
+test "a long exact body hit outranks short fuzzy titles at the result limit" {
+    let m = fuzzy.Matcher.new(.Smart)
+    let lines = Vec.new<str>()
+    for _ in 0..20 { lines.push("# tied") }
+    let long = "tide"
+    for _ in 0..200 { long.push(" water") }
+    lines.push(move long)
+    let hits = search_in_file(mut m, lines.view_of(), "tide", 1)
+    assert hits.len() == 1 && hits[0].index == 20
+}
+
+test "fuzzy abbreviations stay local" {
+    let m = fuzzy.Matcher.new(.Smart)
+    let lines: Vec<str> = ["r many unrelated words v more words g", "river guide"]
+    let hits = search_in_file(mut m, lines.view_of(), "rvg", 2)
+    assert hits.len() == 1 && hits[0].index == 1
+}
+
+test "clipped fuzzy matches highlight only visible matched letters" {
+    let m = fuzzy.Matcher.new(.Smart)
+    let text = ""
+    let query = ""
+    for _ in 0..25 { text.push("a-b-"); query.push("ab") }
+    let long: Vec<str> = [text]
+    let clipped = search_in_file(mut m, long.view_of(), query, 1)
+    assert clipped.len() == 1 && clipped[0].ranges.len() == 48
+    assert clipped[0].ranges[47] == MatchRange { start: 94, end: 95 }
+}
+
+test "a repeated ubiquitous term breaks ties before the score is displayed" {
+    let m = fuzzy.Matcher.new(.Smart)
+    let lines = Vec.new<str>()
+    for _ in 0..1000 { lines.push("rain wind") }
+    lines.push("rain rain")
+    let hits = search_in_file(mut m, lines.view_of(), "rain", 1)
+    assert hits.len() == 1 && hits[0].index == 1000
+}
+
+test "in-file headings ignore code comments even when filters skip the fence lines" {
+    let m = fuzzy.Matcher.new(.Smart)
+    let lines: Vec<str> = ["```sh", "# hello @maya", "```", "# hello @maya"]
+    let hits = search_in_file(mut m, lines.view_of(), "hello @maya", 2)
+    assert hits.len() == 2 && hits[0].index == 3
+    assert hits[0].section == "title" && hits[1].section == "body"
+}
+
+test "acronyms split before a capitalized word in queries and results" {
+    let m = fuzzy.Matcher.new(.Smart)
+    let lines: Vec<str> = ["XMLParser", "xml parser"]
+    let hits = search_in_file(mut m, lines.view_of(), "XMLParser", 2)
+    assert hits.len() == 2 && hits[0].ranges.len() == 2 && hits[1].ranges.len() == 2
+    assert hits[0].ranges[1].start == 3 && hits[1].ranges[1].start == 4
+}
+
+test "palette inserts a resolvable title for a note ID with a hash" {
+    let st = AppState.new(DayDate { year: 2026, month: 12, day: 29 }, "")
+    st.search_docs = [SearchDoc { id: "notes/Trip #summer", title: "Trip", kind: "note", body: "" }]
+    st.notes = [NoteMeta { id: "notes/Trip #summer", title: "Trip", kind: "note", updated_ms: 1, rev: 1, open_tasks: 0, done_tasks: 0 }]
+    let _ = reduce(mut st, .Palette)
+    let _ = reduce(mut st, .InsertLink)
+    assert st.editor.lines[0] == "[[Trip]]"
+    st.notes.push(NoteMeta { id: "notes/Trip", title: "Trip", kind: "note", updated_ms: 1, rev: 1, open_tasks: 0, done_tasks: 0 })
+    let _ = reduce(mut st, .Palette)
+    let _ = reduce(mut st, .InsertLink)
+    assert st.editor.lines[0] == "[[Trip]][[notes/Trip #summer]]"
+}

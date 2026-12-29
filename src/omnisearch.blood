@@ -43,7 +43,9 @@ priv fn field_weight(field: Field) -> f64 {
     }
 }
 
-priv fn line_field(line: str) -> Field {
+priv fn line_field(line: str, mut fenced: bool) -> Field {
+    if line.trim_start_view().starts_with("```") { fenced = !fenced }
+    if fenced { return .Body }
     let start = skip_spaces(line, 0)
     let i = start
     while i < line.len() && line.byte(i) == '#' { i += 1 }
@@ -95,10 +97,8 @@ priv fn fold_line(mut buf: Folded, text: str) {
             buf.source.push(i)
             buf.bytes.push_byte(base)
         } else if d.c < 0x0300 || d.c > 0x036f {
-            for j in i..i + d.len {
-                buf.source.push(j)
-                buf.bytes.push_byte(text.byte(j))
-            }
+            buf.bytes.push_scalar(std.text.fold_char(std.text.Char(d.c)))
+            while buf.source.len() < buf.bytes.len() { buf.source.push(i) }
         }
         i += d.len
     }
@@ -111,7 +111,11 @@ priv fn token_start(text: str, pos: u64) -> bool {
     if pos == 0 || !token_byte(text.byte(pos - 1)) { return true }
     let b = text.byte(pos)
     let prev = text.byte(pos - 1)
-    b >= 'A' && b <= 'Z' && prev >= 'a' && prev <= 'z'
+    if b < 'A' || b > 'Z' { return false }
+    if prev >= 'a' && prev <= 'z' { return true }
+    if prev < 'A' || prev > 'Z' || pos + 1 >= text.len() { return false }
+    let next = text.byte(pos + 1)
+    next >= 'a' && next <= 'z'
 }
 
 priv struct SearchTerm {
@@ -156,8 +160,10 @@ priv struct Location {
 
 priv struct Candidate {
     index: u64
+    field: Field = .Body
     length: u64 = 0
     score: f64 = 0.0
+    fuzzy_terms: u64 = 0
     accepted: bool = true
     best: Location = Location {}
     frequency: f64 = 0.0
@@ -203,7 +209,9 @@ priv fn typo(word: [u8], needle: [u8]) -> bool {
 priv fn fuzzy_span(mut matcher: fuzzy.Matcher, term: SearchTerm, hay: [u8], mut positions: Vec<u64>) -> Option<MatchRange> {
     positions.clear()
     if matcher.match_indices_folded_into(term.text, hay, .Sensitive, mut positions).is_some() {
-        return .Some(MatchRange { start: positions[0], end: positions[positions.len() - 1] + 1 })
+        let start = positions[0]
+        let end = positions[positions.len() - 1] + 1
+        if end - start <= 3 * term.text.len() { return .Some(MatchRange { start, end }) }
     }
     if term.text.len() < 4 || !std.bytes.is_ascii(term.text) { return .None }
     let pos = 0u64
@@ -265,8 +273,7 @@ priv fn scan_body(mut c: Candidate, mut scan: Scan, mut matcher: fuzzy.Matcher, 
     while pos < body.len() {
         let end = std.bytes.find_byte(body, pos, body.len(), '\n')
         let line = body[pos..end]
-        if line.trim_start_view().starts_with("```") { fenced = !fenced }
-        let field = if fenced { Field.Body } else { line_field(line) }
+        let field = line_field(line, mut fenced)
         scan_field(mut c, mut scan, mut matcher, term, line, field, pos)
         pos = end + 1
     }
@@ -283,6 +290,7 @@ priv fn score_term(mut candidates: Vec<Candidate>, term: SearchTerm, df: u64, av
         } else if tf == 0.0 && c.fallback.weight == 0.0 {
             candidates[i].accepted = false
         } else if tf == 0.0 {
+            candidates[i].fuzzy_terms += 1
             candidates[i].score += idf * c.fallback.weight
             if c.fallback.weight > c.best.weight { candidates[i].best = c.fallback }
         } else {
@@ -296,11 +304,11 @@ priv fn score_term(mut candidates: Vec<Candidate>, term: SearchTerm, df: u64, av
     }
 }
 
-priv fn fuzzy_ranges(mut hit: OmniHit, mut matcher: fuzzy.Matcher, loc: Location, term: SearchTerm) {
+priv fn fuzzy_ranges(mut hit: OmniHit, mut matcher: fuzzy.Matcher, loc: Location, term: SearchTerm, matched: str) {
     let start = loc.start - hit.offset
     let end = std.num.min(hit.snippet.len(), loc.end - hit.offset)
     let buf = Folded {}
-    fold_line(mut buf, hit.snippet[start..end])
+    fold_line(mut buf, matched)
     let positions = Vec.new<u64>()
     if matcher.match_indices_folded_into(term.text, buf.bytes.view_of(), .Sensitive, mut positions).is_none() {
         // A one-edit typo matches the whole word.
@@ -310,10 +318,11 @@ priv fn fuzzy_ranges(mut hit: OmniHit, mut matcher: fuzzy.Matcher, loc: Location
     let i = 0u64
     while i < positions.len() {
         let first = positions[i]
+        if start + buf.source[first] >= end { break }
         i += 1
         while i < positions.len() && positions[i] == positions[i - 1] + 1 { i += 1 }
         hit.ranges.push(MatchRange {
-            start: start + buf.source[first], end: start + buf.source[positions[i - 1] + 1]
+            start: start + buf.source[first], end: std.num.min(end, start + buf.source[positions[i - 1] + 1])
         })
     }
 }
@@ -335,7 +344,7 @@ priv fn excerpt(mut hit: OmniHit, mut matcher: fuzzy.Matcher, text: str, loc: Lo
     hit.offset = start
     hit.snippet = text[start..end].clone()
     if loc.fuzzy_term is .Some(index) {
-        fuzzy_ranges(mut hit, mut matcher, loc, terms[index])
+        fuzzy_ranges(mut hit, mut matcher, loc, terms[index], text[loc.start..loc.end])
         return
     }
     let buf = Folded {}
@@ -384,8 +393,10 @@ priv fn rank_search(mut matcher: fuzzy.Matcher, docs: [SearchDoc], lines: [str],
         total += length
         if terms.is_empty() && candidates.len() == limit { break }
     }
+    let fenced = false
     for i in 0..lines.len() {
         let line = lines[i]
+        let field = line_field(line, mut fenced)
         if line.trim_start_view().is_empty() { continue }
         if query.mention is .Some(who) && !has_search_marker(line, '@', who) { continue }
         if query.only_open || query.only_done {
@@ -393,7 +404,7 @@ priv fn rank_search(mut matcher: fuzzy.Matcher, docs: [SearchDoc], lines: [str],
             if (query.only_open && pending == 0) || (query.only_done && done == 0) { continue }
         }
         let length = word_count(line)
-        candidates.push(Candidate { index: i, length })
+        candidates.push(Candidate { index: i, length, field })
         total += length
         if terms.is_empty() && candidates.len() == limit { break }
     }
@@ -406,7 +417,8 @@ priv fn rank_search(mut matcher: fuzzy.Matcher, docs: [SearchDoc], lines: [str],
             let index = candidates[i].index
             if docs.is_empty() {
                 let line = lines[index]
-                scan_field(mut candidates[i], mut scan, mut matcher, term, line, line_field(line), 0)
+                let field = candidates[i].field
+                scan_field(mut candidates[i], mut scan, mut matcher, term, line, field, 0)
             } else {
                 let doc = docs[index]
                 scan_field(mut candidates[i], mut scan, mut matcher, term, doc.id, .Id, 0)
@@ -417,18 +429,16 @@ priv fn rank_search(mut matcher: fuzzy.Matcher, docs: [SearchDoc], lines: [str],
         }
         score_term(mut candidates, term, df, avg)
     }
-    let best = Vec.with_capacity<fuzzy.Ranked>(std.num.min(limit, candidates.len()))
+    let best = Vec.with_capacity<u64>(std.num.min(limit, candidates.len()))
     for i in 0..candidates.len() {
-        let c = candidates[i]
-        if !c.accepted { continue }
-        let score = (c.score * 1000.0).to_i64()
-        keep_search_hit(mut best, fuzzy.Ranked { index: i, score }, limit)
+        if candidates[i].accepted { keep_search_hit(mut best, candidates.view_of(), i, limit) }
     }
     let hits = Vec.with_capacity<OmniHit>(best.len())
     for item in best {
-        let c = candidates[item.index]
+        let c = candidates[item]
         let loc = c.best
-        let hit = OmniHit { index: c.index, score: item.score, section: field_name(loc.field), snippet: "" }
+        let score = (c.score * 1000.0).to_i64()
+        let hit = OmniHit { index: c.index, score, section: field_name(loc.field), snippet: "" }
         if docs.is_empty() {
             hit.title = "Line ${c.index + 1}"
             excerpt(mut hit, mut matcher, lines[c.index], loc, terms.view_of())
