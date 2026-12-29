@@ -5,7 +5,7 @@ set -euo pipefail
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 cd "$ROOT"
 
-for manifest in workspace.blood src/package.blood cmd/daymark/package.blood; do
+for manifest in workspace.blood src_store/package.blood src/package.blood cmd/daymark/package.blood; do
   if [[ -f "$manifest" ]] && grep -Eq '\.Net\b' "$manifest"; then
     printf 'check-seal FAIL: .Net capability found in %s\n' "$manifest" >&2
     exit 1

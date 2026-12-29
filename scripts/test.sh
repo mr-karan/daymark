@@ -6,7 +6,7 @@ ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 cd "$ROOT"
 bash "$ROOT/scripts/bootstrap.sh"
 
-# 1. Enforce <= 800 lines per .blood file under src/ and cmd/.
+# 1. Enforce <= 800 lines per .blood file under core, store, sync and command packages.
 fail=0
 while IFS= read -r f; do
   lines="$(wc -l < "$f" | tr -d ' ')"
@@ -14,7 +14,7 @@ while IFS= read -r f; do
     printf 'line-budget FAIL: %s has %s lines (limit 800)\n' "$f" "$lines" >&2
     fail=1
   fi
-done < <(find src cmd -name '*.blood' -type f | sort)
+done < <(find src src_store src_sync cmd -name '*.blood' -type f | sort)
 if (( fail != 0 )); then
   exit 1
 fi
@@ -25,8 +25,8 @@ while IFS= read -r f; do
   [[ -n "$f" ]] && TEST_FILES+=("$f")
 done < <(
   {
-    find src cmd -name '*_tests.blood' -type f
-    grep -rl '^test "' src cmd 2>/dev/null || true
+    find src src_store src_sync cmd -name '*_tests.blood' -type f
+    grep -rl '^test "' src src_store src_sync cmd 2>/dev/null || true
   } | sort -u
 )
 
@@ -37,7 +37,7 @@ fi
 
 bash "$ROOT/scripts/store.sh" test "${TEST_FILES[@]}"
 
-# 3. Lint src/ and cmd/ and require zero findings.
-LINT_OUT="$(bash "$ROOT/scripts/store.sh" lint src cmd 2>&1)" || true
+# 3. Lint core, store, sync and command packages and require zero findings.
+LINT_OUT="$(bash "$ROOT/scripts/store.sh" lint src src_store src_sync cmd 2>&1)" || true
 printf '%s\n' "$LINT_OUT"
 printf '%s\n' "$LINT_OUT" | grep -q 'ok: 0 lint findings'

@@ -28,6 +28,11 @@ if [[ "${BLOOD_SYNC_PKGS:-0}" == "1" \
       || ! -f "$ROOT/pkg/time/package.blood" \
       || ! -f "$ROOT/pkg/jsonrpc/package.blood" \
       || ! -f "$ROOT/pkg/mcp/package.blood" \
+      || ! -f "$ROOT/pkg/html/package.blood" \
+      || ! -f "$ROOT/pkg/schedule/package.blood" \
+      || ! -f "$ROOT/pkg/tls/package.blood" \
+      || ! -f "$ROOT/pkg/tls/io/package.blood" \
+      || ! -f "$ROOT/pkg/http/package.blood" \
       || ! -f "$ROOT/pkg/image/package.blood" \
       || "$(cat "$ROOT/pkg/.pkg-revision" 2>/dev/null || true)" != "$BLOOD_PKG_COMMIT" ]]; then
   if [[ ! -d "$LIVE_TC_DIR/pkg" ]]; then

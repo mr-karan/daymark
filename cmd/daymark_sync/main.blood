@@ -1,0 +1,89 @@
+namespace daymark_sync_cmd
+
+@derive(std.Json)
+priv struct Health { status: str }
+
+priv layer SyncApp(move path: str, move token: str): http.App needs { std.sys.Fs } {
+    fn routes(mut b: http.RouterBuilder) fails { http.RouteConflict } {
+        b.add(.Get, "/health", 1)?
+        b.add(.Get, "/v1/changes", 2)?
+        b.add(.Post, "/v1/push", 3)?
+    }
+
+    fn handle(mut req: http.Request) -> http.Response {
+        if http.unmatched_response(req) is .Some(answer) { return answer }
+        if req.route_id == 1 { return http.Response.json(200, Health { status: "ok" }) }
+        if !token.is_empty() && !daymark_sync.token_matches(token, req.header("authorization") ?? "") {
+            return http.Response.status(401).with_header("WWW-Authenticate", "Bearer")
+        }
+        if req.route_id == 2 {
+            let .Ok(query) = try std.bytes.to_str(req.query()) else { return http.Response.status(400) }
+            let .Some((since, limit)) = daymark_sync.pagination(query) else { return http.Response.status(400) }
+            let .Ok(page) = try daymark_sync.changes(path, since, limit) else { return http.Response.status(500) }
+            return http.Response.json(200, page)
+        }
+        let .Ok(batch) = try req.json<Vec<daymark_sync.Write>>() else { return http.Response.status(400) }
+        let reply = match try daymark_sync.push(path, batch.view_of()) {
+            .Ok(value) => value
+            .Err(bsqlite.Error.Usage) => return http.Response.status(400)
+            _ => return http.Response.status(500)
+        }
+        http.Response.json(200, reply)
+    }
+}
+
+priv layer HttpRemote(move remote: str, move token: str): daymark_sync.Remote needs { http.Client } {
+    fn request(path: str, json: str) -> str fails { daymark_sync.TransportError } {
+        let url = "$remote$path"
+        let req = if json.is_empty() { http.ClientRequest.get(url) } else { http.ClientRequest.post(url).with_json_body(json) }
+        if !token.is_empty() {
+            req = req.with_bearer(token) catch { _ => fail daymark_sync.TransportError.Network }
+        }
+        let response = http.Client.execute(req) catch { _ => fail daymark_sync.TransportError.Network }
+        if response.status != 200 { fail daymark_sync.TransportError.Status(response.status) }
+        response.text() catch { _ => fail daymark_sync.TransportError.InvalidResponse }
+    }
+}
+
+priv fn serve(opt: daymark_sync.Options) -> u8 needs { std.sys.Fs, std.sys.Net, std.sys.Clock, std.sys.Poll, std.sys.Stdio } {
+    let parts = opt.bind.split(":")
+    if parts.len() != 2 { return 2u8 }
+    let .Some(.V4 { addr }) = http.parse_ip(parts[0]) else { return 2u8 }
+    let port = std.num.parse_u64(parts[1]) ?? 0u64
+    if port == 0 || port > 65535 { return 2u8 }
+    let path = "${opt.data}/sync.sqlite"
+    try {
+        std.sys.Fs.make_dir_all(opt.data)?
+        daymark_sync.initialize_server(path)?
+        provide { SyncApp(path.clone(), opt.token.clone()) } {
+            let cfg = http.Config { max_body: 1048576, idle_ms: 15000, read_progress_ms: 5000 }
+            http.serve_with(port.to_u16(), http.ServeOptions { addr, config: cfg, max_conns: 64 }, { _ => .Continue })?
+        }
+    } catch { _ => { std.sys.Stdio.eprintln("daymark-sync: could not serve ${opt.bind} using $path"); return 1u8 } }
+    0u8
+}
+
+pub fn main() -> u8 {
+    provide { std.sys.Host } {
+        let args = std.os.args()
+        let .Some(opt) = daymark_sync.options(args.view_of(), std.sys.Env.var("DAYMARK_SYNC_TOKEN") ?? "") else {
+            std.sys.Stdio.eprintln("Usage: daymark-sync serve --data DIR [--bind IPv4:PORT] (--token SECRET | DAYMARK_SYNC_TOKEN | --allow-unauth)\n       daymark-sync push|pull|sync|status --home DIR --remote http://HOST:PORT [--token SECRET]")
+            return 2u8
+        }
+        if opt.command == "serve" { return serve(opt) }
+        let cfg = http.ClientFetchConfig { allow_http: true, allow_private_ips: true }
+        provide { http.DnsLookup, http.ClientFetch(cfg), HttpRemote(opt.remote.clone(), opt.token.clone()) } {
+            try {
+                let body = std.json.encode<daymark_sync.Report>(daymark_sync.run_client(opt)?)
+                std.sys.Stdio.write_out("$body\n")?
+                0u8
+            } catch {
+                daymark_sync.TransportError.Status(code) => { std.sys.Stdio.eprintln("daymark-sync: HTTP $code"); 1u8 }
+                daymark_sync.TransportError.Network => { std.sys.Stdio.eprintln("daymark-sync: connection failed"); 1u8 }
+                daymark_sync.TransportError.InvalidResponse => { std.sys.Stdio.eprintln("daymark-sync: invalid server response"); 1u8 }
+                std.sys.IoError { .. } => 1u8
+                e => { std.sys.Stdio.eprintln("daymark-sync: workspace error $e"); 1u8 }
+            }
+        }
+    }
+}

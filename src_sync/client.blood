@@ -1,0 +1,117 @@
+namespace daymark_sync
+
+@derive(Copy, std.Json)
+pub struct Report {
+    pub pushed: u64 = 0
+    pub pulled: u64 = 0
+    pub conflicts: u64 = 0
+    pub cursor: i64 = 0
+    pub pending: u64 = 0
+    pub remote_pending: bool = false
+}
+
+priv fn valid_change(c: Change) -> bool {
+    valid_id(c.id) && c.rev > 0 && c.sync_seq > 0 && c.body.len() <= 1048576 && (!c.deleted || c.body.is_empty())
+}
+
+@derive(Copy)
+priv enum PushOutcome { Accepted, Copied, AlreadySynced }
+
+priv fn send_one(mut db: bsqlite.Database, w: Write, now: i64) -> PushOutcome needs { std.sys.Fs, Remote } fails { bsqlite.Error, TransportError } {
+    let batch: Vec<Write> = [w.clone()]
+    let json = std.json.encode<Vec<Write>>(batch)
+    let raw = Remote.request("/v1/push", json)?
+    let reply = std.json.decode<PushResult>(raw) catch { _ => fail TransportError.InvalidResponse }
+    if reply.accepted.len() + reply.conflicts.len() != 1 { fail TransportError.InvalidResponse }
+    if !reply.accepted.is_empty() {
+        let c = reply.accepted[0]
+        if !valid_change(c) || c.id != w.id || c.rev - 1 != w.base_rev || c.deleted != w.deleted || c.body != w.body {
+            fail TransportError.InvalidResponse
+        }
+        // Acknowledge only the submitted snapshot. A newer local edit stays pending.
+        remember(mut db, c)?
+        return .Accepted
+    }
+    let latest = reply.conflicts[0]
+    if !valid_change(latest) || std.text.lower(latest.id) != std.text.lower(w.id) || latest.rev <= w.base_rev {
+        fail TransportError.InvalidResponse
+    }
+    let copied = db.transaction_immediate(|mut tx: bsqlite.Database| -> bool { apply_change(mut tx, latest, now)? })?
+    if copied { .Copied } else { .AlreadySynced }
+}
+
+priv fn fetch_page(since: i64, limit: u64) -> Page needs { Remote } fails { TransportError } {
+    let raw = Remote.request("/v1/changes?since=$since&limit=$limit", "")?
+    let page = std.json.decode<Page>(raw) catch { _ => fail TransportError.InvalidResponse }
+    if page.changes.len() > limit { fail TransportError.InvalidResponse }
+    let seq = since
+    for c in page.changes {
+        if !valid_change(c) || c.sync_seq <= seq { fail TransportError.InvalidResponse }
+        seq = c.sync_seq
+    }
+    if page.next_since != seq { fail TransportError.InvalidResponse }
+    page
+}
+
+priv fn has_sync_state(mut db: bsqlite.Database) -> bool needs { std.sys.Fs } fails { bsqlite.Error } {
+    !db.query("SELECT name FROM sqlite_schema WHERE name='sync_state'")?.is_empty()
+}
+
+priv fn local_status(path: str, remote: str, now: i64) -> Report needs { std.sys.Fs } fails { bsqlite.Error } {
+    let exists = std.sys.Fs.exists(path) catch { _ => fail bsqlite.Error.Io }
+    if !exists { return Report {} }
+    let db = bsqlite.Database.open(path)?
+    defer bsqlite.Database.close(move db)
+    if !has_sync_state(mut db)? {
+        return Report { pending: daymark_store.store_pragma(mut db, "SELECT COUNT(*) FROM notes")?.to_u64() }
+    }
+    let rows = db.query("SELECT remote FROM sync_state WHERE singleton=1")?
+    let .Some(row) = rows.get(0) else { fail bsqlite.Error.Mismatch }
+    if daymark_store.store_text(row, 0)? != remote { fail bsqlite.Error.Usage }
+    Report { cursor: cursor(mut db)?, pending: pending(mut db, now)?.len() }
+}
+
+pub fn run_client(opt: Options) -> Report needs { std.sys.Fs, std.sys.Clock, Remote } fails { bsqlite.Error, TransportError } {
+    let now = std.time.wall_ns() / 1000000
+    let path = "${opt.home}/daymark.sqlite"
+    if opt.command == "status" {
+        let status = local_status(path, opt.remote, now)?
+        status.remote_pending = !fetch_page(status.cursor, 1)?.changes.is_empty()
+        return status
+    }
+    std.sys.Fs.make_dir_all(opt.home) catch { _ => fail bsqlite.Error.Io }
+    let db = bsqlite.Database.open_rw(path)?
+    defer bsqlite.Database.close(move db)
+    // Verify credentials before binding this home to a remote for the first time.
+    if !has_sync_state(mut db)? { let _ = fetch_page(0, 1)? }
+    initialize_local(mut db, opt.remote)?
+    let report = Report { cursor: cursor(mut db)? }
+    if opt.command == "push" || opt.command == "sync" {
+        for w in pending(mut db, now)? {
+            match send_one(mut db, w, now)? {
+                .Accepted => report.pushed += 1
+                .Copied => report.conflicts += 1
+                .AlreadySynced => {}
+            }
+        }
+    }
+    if opt.command == "pull" || opt.command == "sync" {
+        loop {
+            let page = fetch_page(report.cursor, 50)?
+            if page.changes.is_empty() { break }
+            let copies = db.transaction_immediate(|mut tx: bsqlite.Database| -> u64 {
+                let count = 0u64
+                for c in page.changes {
+                    if apply_change(mut tx, c, now)? { count += 1 }
+                }
+                let _ = tx.exec_params("UPDATE sync_state SET cursor=? WHERE singleton=1 AND cursor<?", [.Int(page.next_since), .Int(page.next_since)])?
+                count
+            })?
+            report.conflicts += copies
+            report.pulled += page.changes.len()
+            report.cursor = page.next_since
+        }
+    }
+    report.pending = pending(mut db, now)?.len()
+    report
+}

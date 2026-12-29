@@ -31,6 +31,8 @@
   - See [SKILL.md](SKILL.md) for the full CLI, `ctl`, and MCP tool reference.
   - Declares no `.Net` capability and is checked on macOS and Linux by `scripts/check-seal.sh` for forbidden network libraries and symbols.
 
+The optional [self-hosted sync command](deploy/sync/README.md) runs separately. Only `daymark-sync` can connect to a remote server.
+
 ## Download &amp; Install
 
 Grab the packages from the [Releases](https://github.com/mr-karan/daymark/releases) page (each archive ships with a `.sha256` file):

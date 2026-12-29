@@ -1,0 +1,131 @@
+namespace daymark_sync
+
+@derive(std.Json)
+pub struct Write {
+    pub id: str
+    pub base_rev: i64
+    pub deleted: bool
+    pub body: str
+    pub updated_at: i64
+}
+
+@derive(std.Json)
+pub struct Change {
+    pub id: str
+    pub rev: i64
+    pub sync_seq: i64
+    pub deleted: bool
+    pub body: str
+    pub updated_at: i64
+}
+
+@derive(std.Json)
+pub struct PushResult {
+    pub accepted: Vec<Change>
+    pub conflicts: Vec<Change>
+}
+
+@derive(std.Json)
+pub struct Page {
+    pub changes: Vec<Change>
+    pub next_since: i64
+}
+
+priv fn valid_id(id: str) -> bool {
+    if (try daymark_store.validate_note_id(id)) is .Err(_) { return false }
+    for i in 0..id.len() {
+        if id.byte(i) == 127 { return false }
+        if id.byte(i) == 194 && i + 1 < id.len() && id.byte(i + 1) < 160 { return false }
+    }
+    true
+}
+
+pub fn initialize_server(path: str) needs { std.sys.Fs } fails { bsqlite.Error } {
+    let db = bsqlite.Database.open_rw(path)?
+    defer bsqlite.Database.close(move db)
+    let _ = db.exec("PRAGMA journal_mode=WAL; PRAGMA busy_timeout=5000")?
+    db.transaction_immediate(|mut tx: bsqlite.Database| {
+        let _ = tx.exec("CREATE TABLE IF NOT EXISTS changes(sync_seq INTEGER PRIMARY KEY AUTOINCREMENT, id TEXT NOT NULL, rev INTEGER NOT NULL, deleted INTEGER NOT NULL, body TEXT NOT NULL, updated_at INTEGER NOT NULL)")?
+        let _ = tx.exec("CREATE TABLE IF NOT EXISTS notes(id_lower TEXT PRIMARY KEY, sync_seq INTEGER NOT NULL REFERENCES changes(sync_seq))")?
+    })?
+}
+
+priv fn read_change(row: bsqlite.OutRow) -> Change fails { bsqlite.Error } {
+    Change {
+        id: daymark_store.store_text(row, 0)?, rev: daymark_store.store_int(row, 1)?,
+        sync_seq: daymark_store.store_int(row, 2)?, deleted: daymark_store.store_int(row, 3)? != 0,
+        body: daymark_store.store_text(row, 4)?, updated_at: daymark_store.store_int(row, 5)?
+    }
+}
+
+pub fn changes(path: str, since: i64, limit: i64) -> Page needs { std.sys.Fs } fails { bsqlite.Error } {
+    if since < 0 || limit < 1 || limit > 100 { fail bsqlite.Error.Usage }
+    let db = bsqlite.Database.open_rw(path)?
+    defer bsqlite.Database.close(move db)
+    let rows = db.query_params("SELECT id,rev,sync_seq,deleted,body,updated_at FROM changes WHERE sync_seq>? ORDER BY sync_seq LIMIT ?", [.Int(since), .Int(limit)])?
+    let page = Page { changes: [], next_since: since }
+    let size = 0u64
+    for row in rows.rows {
+        let change = read_change(row)?
+        size += change.body.len()
+        if size > 1048576 { break }
+        page.next_since = change.sync_seq
+        page.changes.push(move change)
+    }
+    page
+}
+
+pub fn push(path: str, writes: [Write]) -> PushResult needs { std.sys.Fs } fails { bsqlite.Error } {
+    let keys = Set.new<str>()
+    if writes.len > 100 { fail bsqlite.Error.Usage }
+    for w in writes {
+        if !valid_id(w.id) || w.base_rev < 0 || w.body.len() > 1048576 || (w.deleted && !w.body.is_empty()) ||
+            !keys.insert(std.text.lower(w.id)) { fail bsqlite.Error.Usage }
+    }
+    let db = bsqlite.Database.open_rw(path)?
+    defer bsqlite.Database.close(move db)
+    db.transaction_immediate(|mut tx: bsqlite.Database| -> PushResult {
+        let result = PushResult { accepted: [], conflicts: [] }
+        for w in writes {
+            let key = bsqlite.OwnedVal.text(std.text.lower(w.id))
+            let rows = tx.query_params("SELECT c.id,c.rev,c.sync_seq,c.deleted,c.body,c.updated_at FROM notes n JOIN changes c ON n.sync_seq=c.sync_seq WHERE n.id_lower=?", [key.clone()])?
+            let rev = 0i64
+            if rows.get(0) is .Some(row) {
+                rev = daymark_store.store_int(row, 1)?
+                if rev != w.base_rev {
+                    result.conflicts.push(read_change(row)?)
+                    continue
+                }
+            } else if w.base_rev != 0 {
+                result.conflicts.push(Change { id: w.id.clone(), rev: 0, sync_seq: 0, deleted: true, body: "", updated_at: 0 })
+                continue
+            }
+            if rev == std.i64.MAX { fail bsqlite.Error.IntegerOverflow }
+            let _ = tx.exec_params("INSERT INTO changes(id,rev,deleted,body,updated_at) VALUES(?,?,?,?,?)",
+                [bsqlite.OwnedVal.text(w.id), .Int(rev + 1), .Int(if w.deleted { 1 } else { 0 }), bsqlite.OwnedVal.text(w.body), .Int(w.updated_at)])?
+            let seq = tx.last_insert_rowid()
+            let _ = tx.exec_params("INSERT INTO notes(id_lower,sync_seq) VALUES(?,?) ON CONFLICT(id_lower) DO UPDATE SET sync_seq=excluded.sync_seq", [key, .Int(seq)])?
+            result.accepted.push(Change { id: w.id.clone(), rev: rev + 1, sync_seq: seq, deleted: w.deleted, body: w.body.clone(), updated_at: w.updated_at })
+        }
+        result
+    })?
+}
+
+pub fn pagination(raw: str) -> Option<(i64, i64)> {
+    let since = 0i64
+    let limit = 50i64
+    if raw.is_empty() { return .Some((since, limit)) }
+    for field in raw.split("&") {
+        let pair = field.split("=")
+        if pair.len() != 2 { return .None }
+        let n = std.num.parse_u64(pair[1]) ?? std.u64.MAX
+        if n > std.i64.MAX.to_u64() { return .None }
+        match pair[0] {
+            "since" => since = n.to_i64()
+            "limit" => limit = n.to_i64()
+            _ => return .None
+        }
+    }
+    if limit < 1 || limit > 100 { return .None }
+    .Some((since, limit))
+}

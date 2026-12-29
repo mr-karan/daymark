@@ -15,7 +15,7 @@ for arch in "${arches[@]}"; do
     -v "$ROOT:/src:ro" -v "$ROOT/out:/artifacts" \
     -v "daymark-linux-tc-$arch:/toolchain" \
     -e "ARCH=$arch" "$image" bash -seu -o pipefail <<'BUILD'
-cp -R /src/{workspace.blood,assets,cmd,scripts,src} /work/
+cp -R /src/{workspace.blood,assets,cmd,scripts,src,src_store,src_sync} /work/
 bash scripts/install-toolchain.sh
 bash scripts/test.sh
 bash scripts/build-linux.sh

@@ -1,0 +1,13 @@
+Package {
+    name: "daymark_sync"
+    caps: [.Clock, .Env, .Fs, .Net, .Stdio]
+    test_caps: [.Clock, .Env, .Fs, .Net, .Stdio]
+    deps: [
+        Dep { name: "daymark_store", caps: [.Clock, .Fs, .Stdio] }
+        Dep { name: "bsqlite", caps: [.Clock, .Fs, .Stdio] }
+    ]
+    batches: [
+        Batch { name: "daymark_sync", include: ["src_sync/*.blood"], exclude: ["src_sync/*_tests.blood"] }
+        Batch { name: "daymark_sync-tests", marks: [.Leaf], include: ["src_sync/*_tests.blood"] }
+    ]
+}

@@ -154,9 +154,9 @@ test "v1 upgrades in place and the queue and UI snapshot round trip" {
     provide { std.sys.MemFs } {
         let db = WorkspaceStore { db: bsqlite.Database.open_memory_rw()?, path: "" }
         defer WorkspaceStore.close(move db)
-        create_workspace_tables(mut db.db)?
+        daymark_store.create_workspace_tables(mut db.db)?
         let _ = db.db.exec("INSERT INTO notes(id,kind,title,body,updated_ms) VALUES('n','note','Title','old',1); PRAGMA user_version=1")?
-        init_store(mut db.db, false)?
+        daymark_store.init_store(mut db.db, false)?
         assert db.get_note("n")? is .Some(n) && n.rev == 1
         assert db.read_ui_state()?.is_none()
         let snapshot = UiStateSnapshot { active_note_id: "n", active_view: "tasks", theme_slug: "nord", open_tasks: 6, palette_open: true }
@@ -267,10 +267,10 @@ test "v2 migration preserves existing notes and publishes offline state on exit"
     provide { std.sys.MemFs } {
         let db = WorkspaceStore { db: bsqlite.Database.open_memory_rw()?, path: "" }
         defer WorkspaceStore.close(move db)
-        create_workspace_tables(mut db.db)?
-        create_control_tables(mut db.db)?
+        daymark_store.create_workspace_tables(mut db.db)?
+        daymark_store.create_control_tables(mut db.db)?
         let _ = db.db.exec("INSERT INTO notes(id,kind,title,body,updated_ms) VALUES('Plan','note','Title','orchid',1); INSERT INTO ui_state VALUES(1,'Plan','editor','nord',0,0,0,0,0,0,5); PRAGMA user_version=2")?
-        init_store(mut db.db, false)?
+        daymark_store.init_store(mut db.db, false)?
         assert store_pragma(mut db.db, "PRAGMA user_version")? == 3
         assert db.fts_search("orchid", 2)?.len() == 1
         assert (try db.save_note("plan", "note", "", "second", 2)) is .Err(.Usage)
@@ -302,14 +302,14 @@ test "a colliding legacy workspace rolls back the whole v3 migration" {
     provide { std.sys.MemFs } {
         let db = WorkspaceStore { db: bsqlite.Database.open_memory_rw()?, path: "" }
         defer WorkspaceStore.close(move db)
-        create_workspace_tables(mut db.db)?
-        create_control_tables(mut db.db)?
+        daymark_store.create_workspace_tables(mut db.db)?
+        daymark_store.create_control_tables(mut db.db)?
         let _ = db.db.exec("INSERT INTO notes(id,kind,title,body,updated_ms) VALUES('Plan','note','','first',1),('plan','note','','second',2); PRAGMA user_version=2")?
-        assert (try init_store(mut db.db, false)) is .Err(.Usage)
+        assert (try daymark_store.init_store(mut db.db, false)) is .Err(.Usage)
         assert store_pragma(mut db.db, "PRAGMA user_version")? == 2
         assert db.all_notes()?.len() == 2
         let _ = db.db.exec("DELETE FROM notes WHERE id='plan'")?
-        init_store(mut db.db, false)?
+        daymark_store.init_store(mut db.db, false)?
         assert db.get_note("Plan")? is .Some(n) && n.body == "first"
     }
 }
