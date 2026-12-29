@@ -80,3 +80,20 @@ sync_home sync "$b"
 [[ ! -f "$root/export/notes/shared.md" ]]
 sync_home status "$b"
 echo 'deletion propagated, conflict copies exported, schema v3, server WAL'
+
+edit "$b" remote
+sync_home push "$b"
+mkdir -p "$root/large/notes" "$root/later/notes"
+python3 -c 'print("x" * 1048577)' > "$root/large/notes/oversized.md"
+.build/daymark --home "$a" --import-md "$root/large"
+echo later > "$root/later/notes/later.md"
+.build/daymark --home "$a" --import-md "$root/later"
+if sync_home sync "$a" 2>"$root/rejected.err"; then
+  echo 'expected a non-zero exit for an oversized note' >&2
+  exit 1
+fi
+grep -F 'rejected note notes/oversized' "$root/rejected.err"
+[[ $(note "$a") == remote ]]
+sync_home pull "$b"
+[[ $(sqlite3 "$b/daymark.sqlite" "SELECT body FROM notes WHERE id='notes/later'") == later ]]
+echo 'oversized note reported, later note pushed, remote note pulled'
