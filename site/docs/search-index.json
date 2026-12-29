@@ -80,7 +80,7 @@
     "url": "cli.html#bench",
     "level": 2,
     "heading": "Benchmark and headless rendering",
-    "text": "daymark --bench 5 daymark --home \"$(mktemp -d)\" --headless-render sample.png --frames 3 Measured on an Apple M2 Pro, macOS arm64, commit 331b8fe , Blood 0.0.26 release build. This checkout reports daymark 0.1.0 . The packaged executable measured 8,153,520 bytes and the bundle files totaled 9,552,695 bytes. Five runs of the packaged app with fresh homes under /usr/bin/time -l gave a median peak RSS of 85,983,232 bytes (85.87 to 86.47 MB). Each rendered three frames. Across five samples, ui_scene_redraw took a median 312.417 µs (308.750 to 332.625 µs) with zero warm allocations. This times a warmed headless scene step with outline text, excluding display and GPU presentation. All benchmark error counts were zero.",
+    "text": "daymark --bench 5 daymark --home \"$(mktemp -d)\" --headless-render sample.png --frames 3 Measured on an Apple M2 Pro, macOS arm64, commit ada0d55 , Blood 0.0.26 release build. This checkout reports daymark 0.1.0 . The packaged executable measured 8,202,800 bytes and the bundle files totaled 9,601,975 bytes. Five runs of the packaged app with fresh homes under /usr/bin/time -l gave a median peak RSS of 85,917,696 bytes (85.62 to 86.31 MB). Each rendered three frames. Across five samples, ui_scene_redraw took a median 375.542 µs (356.542 to 467.166 µs) with zero warm allocations. This times a warmed headless scene step with outline text, excluding display and GPU presentation. All benchmark error counts were zero.",
     "page": "CLI reference"
   },
   {

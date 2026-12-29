@@ -96,9 +96,9 @@ daymark completions fish</code></pre>
 <h2 id="bench">Benchmark and headless rendering</h2>
 <pre><code>daymark --bench 5
 daymark --home "$(mktemp -d)" --headless-render sample.png --frames 3</code></pre>
-<p>Measured on an Apple M2 Pro, macOS arm64, commit <code>331b8fe</code>, Blood 0.0.26 release build. This checkout reports <code>daymark 0.1.0</code>. The packaged executable measured 8,153,520 bytes and the bundle files totaled 9,552,695 bytes.</p>
-<p>Five runs of the packaged app with fresh homes under <code>/usr/bin/time -l</code> gave a median peak RSS of 85,983,232 bytes (85.87 to 86.47 MB). Each rendered three frames.</p>
-<p>Across five samples, <code>ui_scene_redraw</code> took a median 312.417 µs (308.750 to 332.625 µs) with zero warm allocations. This times a warmed headless scene step with outline text, excluding display and GPU presentation. All benchmark error counts were zero.</p>
+<p>Measured on an Apple M2 Pro, macOS arm64, commit <code>ada0d55</code>, Blood 0.0.26 release build. This checkout reports <code>daymark 0.1.0</code>. The packaged executable measured 8,202,800 bytes and the bundle files totaled 9,601,975 bytes.</p>
+<p>Five runs of the packaged app with fresh homes under <code>/usr/bin/time -l</code> gave a median peak RSS of 85,917,696 bytes (85.62 to 86.31 MB). Each rendered three frames.</p>
+<p>Across five samples, <code>ui_scene_redraw</code> took a median 375.542 µs (356.542 to 467.166 µs) with zero warm allocations. This times a warmed headless scene step with outline text, excluding display and GPU presentation. All benchmark error counts were zero.</p>
 <nav class="pager" aria-label="Adjacent pages">
 <a rel="prev" href="shortcuts.html">← Keyboard shortcuts</a>
 <a rel="next" href="security.html">Security &amp; offline seal →</a>

@@ -18,7 +18,7 @@ Daymark is a native, local-first Markdown planner and notes app written in pure 
 
 ### Merged on main
 
-At `331b8fe`, main includes the following six tracks and the [Blood 0.0.26 update](https://github.com/mr-karan/daymark/pull/37). The build still reports `0.1.0`. Release packaging and publication remain separate steps.
+At `ada0d55`, main includes the following seven tracks and the [Blood 0.0.26 update](https://github.com/mr-karan/daymark/pull/37). The build still reports `0.1.0`. Release packaging and publication remain separate steps.
 
 1. [Omnisearch (#34)](https://github.com/mr-karan/daymark/pull/34) · [Epic #1](https://github.com/mr-karan/daymark/issues/1): Omnisearch ranking engine and Command-K upgrade
    - [#2](https://github.com/mr-karan/daymark/issues/2) Pure-Blood Omnisearch ranking engine (`BM25`, fuzzy fallback, diacritic folding, camelCase split, phrases, exclusions)
@@ -38,18 +38,18 @@ At `331b8fe`, main includes the following six tracks and the [Blood 0.0.26 updat
 6. [Agent and CLI tools (#40)](https://github.com/mr-karan/daymark/pull/40) · [Epic #10](https://github.com/mr-karan/daymark/issues/10): Agent-native MCP v2 and CLI/UI DX toolkit
    - [#11](https://github.com/mr-karan/daymark/issues/11) 5 new MCP tools (25 total), MCP Resources, and MCP Prompts
    - [#12](https://github.com/mr-karan/daymark/issues/12) `daymark doctor [--repair]`, `daymark stats`, `daymark mcp prompt`, shell completions, and `Cmd+/` Cheat Sheet
+7. [UX polish (#41)](https://github.com/mr-karan/daymark/pull/41) · [Epic #29](https://github.com/mr-karan/daymark/issues/29): UX, onboarding, reliability, and copy polish (6-persona audit)
+   - [#30](https://github.com/mr-karan/daymark/issues/30) Canonicalize note IDs, cache backlinks, rename history, and MCP/security guards
+   - [#31](https://github.com/mr-karan/daymark/issues/31) Read-mode find/checkboxes, timeline overlap, navigation cleanup, and keyboard/Linux polish
+   - [#32](https://github.com/mr-karan/daymark/issues/32) POSIX `--help`, unified stderr, flag validation, asset round-trip, and Linux packaging
 
 ### In progress
 
-1. [UX polish (PR #41)](https://github.com/mr-karan/daymark/pull/41) · [Epic #29](https://github.com/mr-karan/daymark/issues/29): UX, onboarding, reliability, and copy polish (6-persona audit)
-   - [#30](https://github.com/mr-karan/daymark/issues/30) Canonicalize note IDs, fix backlinks, rename history, and MCP/security guards
-   - [#31](https://github.com/mr-karan/daymark/issues/31) Editor wrap, Read-mode find/checkboxes, timeline overlap, and keyboard/Linux polish
-   - [#32](https://github.com/mr-karan/daymark/issues/32) POSIX `--help`, unified stderr, flag validation, asset round-trip, and Linux packaging
-   - [#33](https://github.com/mr-karan/daymark/issues/33) Clean-copy UI string cuts, jargon removal, and non-Terminal install guide
-2. **Website and docs** (stack step 7, `feat/landing-page`) · [Epic #19](https://github.com/mr-karan/daymark/issues/19): Landing page and Agent Setup Prompt showcase
+1. **Website, docs, and README** (stack step 7, `feat/landing-page`) · [Epic #19](https://github.com/mr-karan/daymark/issues/19): Landing page and Agent Setup Prompt showcase
    - [#20](https://github.com/mr-karan/daymark/issues/20) Static landing page, 17-page docs site, agent setup examples and GitHub Pages workflow
-   - [#33](https://github.com/mr-karan/daymark/issues/33) README installation guide and screenshot gallery
-   - Rebuild and refresh captures after PR #41. Confirm release filenames and measurements against the tagged build before publishing.
+   - [#33](https://github.com/mr-karan/daymark/issues/33) Clean-copy README installation guide, Agent Skill polish, and screenshot gallery
+2. **Release packaging (`v0.2.0-blood.1`)**
+   - Bump `VERSION` to `0.2.0`, package macOS and Linux archives with checksums, and publish the release.
 
 ## Milestone `v0.3.0-blood`
 

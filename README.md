@@ -49,7 +49,7 @@ Choose `amd64` for x86_64 or `arm64` for aarch64. Open the matching Debian packa
 sudo apt install ./Daymark-0.2.0-linux-amd64.deb
 ```
 
-For the `.tar.gz` archive, review the contents before extracting into `/`. It installs under `/opt/daymark` and adds a launcher in `/usr/bin`. See [Linux dependencies and archive instructions](site/docs/install.html#linux).
+For the `.tar.gz` archive, review the contents before extracting into `/`. It installs under `/opt/daymark` and adds a launcher in `/usr/bin`. See [Linux dependencies and archive instructions](https://mr-karan.github.io/daymark/docs/install.html#linux).
 
 <details>
 <summary>Verify a download</summary>
@@ -72,7 +72,7 @@ sha256sum -c Daymark-0.2.0-linux-amd64.deb.sha256
 3. Press **Cmd+K** on macOS or **Ctrl+K** on Linux. Type `river` and open the sample **River Guide** project.
 4. Press **Cmd+2** or **Ctrl+2** to see the review alongside tasks from other notes.
 
-[Walk through your first day](site/docs/getting-started.html) · [Keyboard shortcuts](site/docs/shortcuts.html)
+[Walk through your first day](https://mr-karan.github.io/daymark/docs/getting-started.html) · [Keyboard shortcuts](https://mr-karan.github.io/daymark/docs/shortcuts.html)
 
 ## Screenshots
 
@@ -86,21 +86,21 @@ sha256sum -c Daymark-0.2.0-linux-amd64.deb.sha256
 
 ## Features
 
-- [Daily notes and timeline](site/docs/daily-notes.html) put time blocks beside the day’s text. Quick Capture adds a task to today from any project.
-- [Source, Live and Read](site/docs/editor-modes.html) let you see every marker, edit one line with the rest formatted, or read the finished note. Follow `[[links]]`, jump to headings and review saved revisions.
-- [Omnisearch](site/docs/omnisearch.html) finds phrases, tags and fuzzy matches. Press Tab to search only the active note.
-- [Cards and the slash menu](site/docs/cards.html) give you a Keep-style grid and shortcuts for tasks, tables and templates.
-- [Tasks and projects](site/docs/tasks-projects.html) group work by priority and due date. Check off a task marked `every:week` to create the next occurrence.
-- [Ten themes](site/docs/themes.html) include Nord, Catppuccin Mocha and Rosé Pine. You can add a custom palette.
-- [Static publishing](site/docs/publishing.html) turns notes into a searchable site with `daymark publish`. Review all included notes before uploading.
+- [Daily notes and timeline](https://mr-karan.github.io/daymark/docs/daily-notes.html) put time blocks beside the day’s text. Quick Capture adds a task to today from any project.
+- [Source, Live and Read](https://mr-karan.github.io/daymark/docs/editor-modes.html) let you see every marker, edit one line with the rest formatted, or read the finished note. Follow `[[links]]`, jump to headings and review saved revisions.
+- [Omnisearch](https://mr-karan.github.io/daymark/docs/omnisearch.html) finds phrases, tags and fuzzy matches. Press Tab to search only the active note.
+- [Cards and the slash menu](https://mr-karan.github.io/daymark/docs/cards.html) give you a Keep-style grid and shortcuts for tasks, tables and templates.
+- [Tasks and projects](https://mr-karan.github.io/daymark/docs/tasks-projects.html) group work by priority and due date. Check off a task marked `every:week` to create the next occurrence.
+- [Ten themes](https://mr-karan.github.io/daymark/docs/themes.html) include Nord, Catppuccin Mocha and Rosé Pine. You can add a custom palette.
+- [Static publishing](https://mr-karan.github.io/daymark/docs/publishing.html) turns notes into a searchable site with `daymark publish`. Review all included notes before uploading.
 - [Self-hosted sync](deploy/sync/README.md) moves Markdown changes between devices using a separate `daymark-sync` command.
-- [Backup and export](site/docs/how-daymark-works.html#backup) let you keep a database snapshot or take your Markdown elsewhere.
+- [Backup and export](https://mr-karan.github.io/daymark/docs/how-daymark-works.html#backup) let you keep a database snapshot or take your Markdown elsewhere.
 
 ## Agents
 
 Press **Cmd+/** or **Ctrl+/** and choose **Agent Setup**. The embedded MCP server offers 25 tools, including 14 available in read-only mode. Your client can share note contents with its provider.
 
-[Generate a client configuration](https://mr-karan.github.io/daymark/docs/mcp-agents.html) · [Agent guide](SKILL.md) · [CLI reference](site/docs/cli.html)
+[Generate a client configuration](https://mr-karan.github.io/daymark/docs/mcp-agents.html) · [Agent guide](SKILL.md) · [CLI reference](https://mr-karan.github.io/daymark/docs/cli.html)
 
 <details>
 <summary>Connect a client or control a running window</summary>
@@ -136,7 +136,7 @@ Use a new screenshot filename each time.
 
 Daymark uses Blood 0.0.26 with no custom C or Objective-C shims. SQLite stores revisions and notes with a write-ahead log (WAL) and FTS5 search. Local Markdown images use `pkg/image`.
 
-Core `daymark` declares no `.Net` capability. [The seal check](scripts/check-seal.sh) inspects manifests and checks the built executable for network imports. The MCP server uses stdio. The optional sync command has its own network boundary. See [security and privacy](site/docs/security.html).
+Core `daymark` declares no `.Net` capability. [The seal check](scripts/check-seal.sh) inspects manifests and checks the built executable for network imports. The MCP server uses stdio. The optional sync command has its own network boundary. See [security and privacy](https://mr-karan.github.io/daymark/docs/security.html).
 </details>
 
 <details>
@@ -162,24 +162,25 @@ For both Linux architectures, run `bash scripts/docker-build-linux.sh all` with 
 <details>
 <summary>Measured footprint and benchmarks</summary>
 
-Apple M2 Pro, macOS arm64, Blood 0.0.26, release build at `331b8fe`. The executable at this commit still reports `daymark 0.1.0`. Measurements describe this checkout.
+Apple M2 Pro, macOS arm64, Blood 0.0.26, release build at `ada0d55`. The executable at this commit still reports `daymark 0.1.0`. Measurements describe this checkout.
 
 | Item | Bytes |
 | --- | ---: |
-| Packaged executable | 8,153,520 |
-| App bundle, sum of files | 9,552,695 |
-| Peak RSS, median of five fresh homes | 85,983,232 |
+| Packaged executable | 8,202,800 |
+| App bundle, sum of files | 9,601,975 |
+| Peak RSS, median of five fresh homes | 85,917,696 |
 
-For memory, run `/usr/bin/time -l out/daymark --home "$(mktemp -d)" --headless-render sample.png --frames 3`. Peak RSS ranged from 85,868,544 to 86,474,752 bytes.
+For memory, run `/usr/bin/time -l out/daymark --home "$(mktemp -d)" --headless-render sample.png --frames 3`. Peak RSS ranged from 85,622,784 to 86,310,912 bytes.
 
 `.build/daymark --bench 5` reported zero errors. Warm scene steps use headless outline text and exclude display presentation.
 
 | Benchmark | Median | Range | Warm allocations |
 | --- | ---: | ---: | ---: |
-| `ui_scene_redraw` | 312.42 µs | 308.75 to 332.63 µs | 0 |
-| `reader_scene_redraw` | 1.577 ms | 1.570 to 1.597 ms | 0 |
-| `cards_scene_redraw` | 121.04 µs | 120.75 to 121.21 µs | 0 |
-| `mcp_tool_roundtrip` | 1.553 ms | 1.525 to 1.614 ms | 14,683 |
+| `ui_scene_redraw` | 375.54 µs | 356.54 to 467.17 µs | 0 |
+| `linked_500_redraw` | 793.08 µs | 764.00 to 876.46 µs | 0 |
+| `reader_scene_redraw` | 1.810 ms | 1.766 to 1.988 ms | 0 |
+| `cards_scene_redraw` | 146.25 µs | 137.54 to 147.75 µs | 0 |
+| `mcp_tool_roundtrip` | 2.138 ms | 2.009 to 2.378 ms | 17,766 |
 </details>
 
 <details>
@@ -196,4 +197,4 @@ python3 scripts/check-site.py
 Set `DAYMARK_BIN` to select another build. The script otherwise uses `out/daymark`, then `.build/daymark`, or builds if neither exists. It uses a temporary workspace. Run the index update after changing docs headings or text.
 </details>
 
-[Roadmap](ROADMAP.md) · [Troubleshooting](site/docs/troubleshooting.html)
+[Roadmap](ROADMAP.md) · [Troubleshooting](https://mr-karan.github.io/daymark/docs/troubleshooting.html)

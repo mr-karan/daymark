@@ -101,6 +101,7 @@ def main():
     args = parser.parse_args()
     docs = sorted(DOCS.rglob("*.html"))
     check(len(docs) == 17, f"Expected 17 docs pages, found {len(docs)}")
+    audit_copy(ROOT / "SKILL.md", (ROOT / "SKILL.md").read_text())
     for path in [ROOT / "README.md", *sorted(SITE.rglob("*.html"))]:
         source = path.read_text()
         audit_copy(path, source)
