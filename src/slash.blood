@@ -36,6 +36,7 @@ priv fn refresh_slash(mut st: AppState, input: str) {
         start.line != cursor.line || start.col >= cursor.col || line.byte(start.col) != '/' { return }
     if start.col > 0 && line[0..start.col].trim_end_view().len() == start.col { return }
     let query = std.text.lower(line[start.col + 1..cursor.col])
+    if query.starts_with(" ") { return }
     let next = SlashMenu { start }
     for command in [SlashCommand.Heading, .Task, .TimeBlock, .Table, .CodeBlock, .Callout, .TodayLink, .Template] {
         if query.is_empty() || std.text.lower(slash_label(command)).contains(query) { next.items.push(command) }
@@ -61,7 +62,16 @@ priv fn accept_slash(mut st: AppState, index: u64) {
         .TodayLink => "[[${note_id(st.today)}]]"
         .Template => expand_template(st.slash_template, st.active_note_title, st.today)
     }
-    replace_range(mut st.editor, start, end, text)
-    if command == .CodeBlock { st.editor.set_cursor(Pos { line: start.line + 1, col: 0 }, false) }
-    if command == .Table { st.editor.set_cursor(Pos { line: start.line + 2, col: 2 }, false) }
+    if command != .CodeBlock && command != .Table {
+        replace_range(mut st.editor, start, end, text)
+        return
+    }
+    let row = st.editor.lines[start.line]
+    let lead = !row[0..start.col].trim_view().is_empty()
+    let before = if lead { "\n" } else { "" }
+    let after = if row[end.col..row.len()].trim_view().is_empty() { "" } else { "\n" }
+    let first = start.line + (if lead { 1u64 } else { 0u64 })
+    replace_range(mut st.editor, start, end, "$before$text$after")
+    if command == .CodeBlock { st.editor.set_cursor(Pos { line: first + 1, col: 0 }, false) }
+    else { st.editor.set_cursor(Pos { line: first + 2, col: 2 }, false) }
 }

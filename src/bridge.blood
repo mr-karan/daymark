@@ -56,7 +56,7 @@ priv fn run_control(mut db: WorkspaceStore, mut st: AppState, command: AgentComm
             save_active(mut db, mut st, now)?
             load_notes(mut db, mut st)?
             let id = st.active_note_id.clone()
-            open_note(mut db, mut st, id)?
+            open_note(mut db, mut st, id, home)?
             let slug = st.themes[st.theme_idx].slug.clone()
             st.themes = theme_catalog(home)
             st.theme_idx = theme_index(st.themes.view_of(), slug) ?? 0

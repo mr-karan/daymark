@@ -53,8 +53,9 @@ pub fn WorkspaceStore.patch_note_line(mut s: WorkspaceStore, raw_id: str, line_i
         let next = patch_line_body(body, line_index, expect, replacement)?
         let w = open_note_writer(mut tx)?
         defer close_note_writer(move w, mut tx)?
-        let new_rev = write_note_tx(mut w, mut tx, id, kind, title, next, now_ms, .Some(rev))?
-        StoredNote { id: id.clone(), kind, title, body: next, updated_ms: now_ms, rev: new_rev }
+        let _ = write_note_tx(mut w, mut tx, id, kind, title, next, now_ms, .Some(rev))?
+        let .Some(note) = read_stored_note(mut tx, id)? else { fail bsqlite.Error.NotFound }
+        note
     })?
 }
 
