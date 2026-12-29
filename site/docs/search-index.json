@@ -80,7 +80,7 @@
     "url": "cli.html#bench",
     "level": 2,
     "heading": "Benchmark and headless rendering",
-    "text": "daymark --bench 5 daymark --home \"$(mktemp -d)\" --headless-render sample.png --frames 3 Measured on an Apple M2 Pro, macOS arm64, commit ada0d55 , Blood 0.0.26 release build. This checkout reports daymark 0.1.0 . The packaged executable measured 8,202,800 bytes and the bundle files totaled 9,601,975 bytes. Five runs of the packaged app with fresh homes under /usr/bin/time -l gave a median peak RSS of 85,917,696 bytes (85.62 to 86.31 MB). Each rendered three frames. Across five samples, ui_scene_redraw took a median 375.542 µs (356.542 to 467.166 µs) with zero warm allocations. This times a warmed headless scene step with outline text, excluding display and GPU presentation. All benchmark error counts were zero.",
+    "text": "daymark --bench 5 daymark --home \"$(mktemp -d)\" --headless-render sample.png --frames 3 Measured on an Apple M2 Pro, macOS arm64, daymark 0.2.0 , Blood 0.0.26 release build. The packaged executable measured 8,202,800 bytes and the bundle files totaled 9,601,975 bytes. Five runs of the packaged app with fresh homes under /usr/bin/time -l gave a median peak RSS of 85,590,016 bytes (85.56 to 85.62 MB). Each rendered three frames. Across five samples, ui_scene_redraw took a median 376.834 µs (373.292 to 377.458 µs) with zero warm allocations. This times a warmed headless scene step with outline text, excluding display and GPU presentation. All benchmark error counts were zero.",
     "page": "CLI reference"
   },
   {
@@ -262,7 +262,7 @@
     "url": "install.html#packages",
     "level": 2,
     "heading": "Choose a package",
-    "text": "Open Releases . Use the version listed there in place of the planned 0.2.0 examples. Download the matching .sha256 file to the same folder.",
+    "text": "Open Releases . Match the version listed there to your download. Download the matching .sha256 file to the same folder.",
     "page": "Install Daymark"
   },
   {

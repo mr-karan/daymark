@@ -2,7 +2,7 @@
 namespace daymark
 
 test "version_line reports daymark version" {
-    assert(version_line() == "daymark 0.1.0")
+    assert(version_line() == "daymark 0.2.0")
 }
 
 test "src stays free of extern declarations and .Net capability" {

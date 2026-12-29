@@ -21,7 +21,7 @@ Your notes stay on your computer. Daymark works offline on macOS and Linux.</p>
 
 ## Download and install
 
-Choose your package on [Releases](https://github.com/mr-karan/daymark/releases). v0.2 isn’t released yet. The `0.2.0` filenames below are planned for `v0.2.0-blood.1`. Use the version number on your download in place of `0.2.0` in the examples.
+Choose your package on [Releases](https://github.com/mr-karan/daymark/releases). The current pre-release is `v0.2.0-blood.1`. Use the version number on your download in place of `0.2.0` in the examples. Optional `daymark-sync-0.2.0-*.tar.gz` archives ship alongside the desktop packages for self-hosted sync.
 
 ### macOS 15 or later on Apple Silicon
 
@@ -162,25 +162,25 @@ For both Linux architectures, run `bash scripts/docker-build-linux.sh all` with 
 <details>
 <summary>Measured footprint and benchmarks</summary>
 
-Apple M2 Pro, macOS arm64, Blood 0.0.26, release build at `ada0d55`. The executable at this commit still reports `daymark 0.1.0`. Measurements describe this checkout.
+Apple M2 Pro, macOS arm64, Blood 0.0.26, `daymark 0.2.0` release build (`471125d` + `0.2.0` version bump).
 
 | Item | Bytes |
 | --- | ---: |
 | Packaged executable | 8,202,800 |
 | App bundle, sum of files | 9,601,975 |
-| Peak RSS, median of five fresh homes | 85,917,696 |
+| Peak RSS, median of five fresh homes | 85,590,016 |
 
-For memory, run `/usr/bin/time -l out/daymark --home "$(mktemp -d)" --headless-render sample.png --frames 3`. Peak RSS ranged from 85,622,784 to 86,310,912 bytes.
+For memory, run `/usr/bin/time -l out/daymark --home "$(mktemp -d)" --headless-render sample.png --frames 3`. Peak RSS ranged from 85,557,248 to 85,622,784 bytes.
 
 `.build/daymark --bench 5` reported zero errors. Warm scene steps use headless outline text and exclude display presentation.
 
 | Benchmark | Median | Range | Warm allocations |
 | --- | ---: | ---: | ---: |
-| `ui_scene_redraw` | 375.54 µs | 356.54 to 467.17 µs | 0 |
-| `linked_500_redraw` | 793.08 µs | 764.00 to 876.46 µs | 0 |
-| `reader_scene_redraw` | 1.810 ms | 1.766 to 1.988 ms | 0 |
-| `cards_scene_redraw` | 146.25 µs | 137.54 to 147.75 µs | 0 |
-| `mcp_tool_roundtrip` | 2.138 ms | 2.009 to 2.378 ms | 17,766 |
+| `ui_scene_redraw` | 376.83 µs | 373.29 to 377.46 µs | 0 |
+| `linked_500_redraw` | 829.96 µs | 822.38 to 833.38 µs | 0 |
+| `reader_scene_redraw` | 1.841 ms | 1.813 to 1.842 ms | 0 |
+| `cards_scene_redraw` | 142.96 µs | 142.21 to 144.92 µs | 0 |
+| `mcp_tool_roundtrip` | 2.072 ms | 2.062 to 2.213 ms | 17,766 |
 </details>
 
 <details>

@@ -9,7 +9,8 @@ umask 022
 bash scripts/bootstrap.sh
 mkdir -p out/release .build
 stage="$(mktemp -d "$ROOT/.build/linux.XXXXXX")"
-trap 'rm -rf "$stage"' EXIT
+sync_stage="$(mktemp -d "$ROOT/.build/sync.XXXXXX")"
+trap 'rm -rf "$stage" "$sync_stage"' EXIT
 app="$stage/opt/daymark"
 bin="$app/bin/daymark"
 mkdir -p "$app/bin" "$app/lib" "$app/share/applications" "$app/share/icons"
@@ -27,7 +28,7 @@ if strings "$bin" | grep -F -- "$HOME" > /dev/null; then
 fi
 bash scripts/check-seal.sh "$bin"
 version="$("$bin" --version)"
-[[ $version == "daymark 0.1.0" ]]
+[[ $version == "daymark 0.2.0" ]]
 version="${version#daymark }"
 name="Daymark-$version-linux-$ARCH"
 install -m 644 assets/brand/daymark-logo.png "$app/share/icons/daymark.png"
@@ -63,7 +64,17 @@ Description: Daymark Markdown notes and daily planner
 CONTROL
 find "$stage" -exec touch -h -d "@$SOURCE_DATE_EPOCH" {} +
 dpkg-deb --root-owner-group --build "$stage" "out/release/$name.deb"
+sync_bin=.build/daymark-sync
+sync_name="daymark-sync-$version-linux-$ARCH"
+bash scripts/store.sh build daymark_sync_cmd.main --release --opt 3 --lto full -o "$sync_bin"
+if strings "$sync_bin" | grep -F -- "$HOME" > /dev/null; then
+  echo 'Home directory embedded in daymark-sync executable' >&2
+  exit 1
+fi
+install -m 755 "$sync_bin" "$sync_stage/daymark-sync"
+tar --sort=name --mtime="@$SOURCE_DATE_EPOCH" --owner=0 --group=0 --numeric-owner -C "$sync_stage" -cf - daymark-sync \
+  | gzip -n > "out/release/$sync_name.tar.gz"
 cd out/release
-for file in "$name.tar.gz" "$name.deb"; do
+for file in "$name.tar.gz" "$name.deb" "$sync_name.tar.gz"; do
   sha256 "$file" | tee "$file.sha256"
 done

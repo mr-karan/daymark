@@ -41,8 +41,8 @@ render light-review --theme daymark-light --view review
 render daymark-find --theme daymark-dark --find river
 render daymark-outline --theme daymark-dark --note "projects/River Guide"
 
-mkdir -p "$WORK/md/notes" "$WORK/home/assets"
-cp assets/brand/daymark-logo.png "$WORK/home/assets/logo.png"
+mkdir -p "$WORK/md/notes" "$WORK/md/assets"
+cp assets/brand/daymark-logo.png "$WORK/md/assets/logo.png"
 cat > "$WORK/md/notes/Rich Showcase.md" <<'MD'
 # Field Showcase
 
