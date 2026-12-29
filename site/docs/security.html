@@ -1,0 +1,81 @@
+<!doctype html>
+<html lang="en" data-theme="dark">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Security &amp; offline seal · Daymark Docs</title>
+  <meta name="description" content="Daymark can read local files. The desktop app and its built-in MCP server have no network capability.">
+  <script src="../theme-init.js"></script>
+  <link rel="icon" href="../assets/brand/favicon.png">
+  <link rel="stylesheet" href="../styles.css">
+  <link rel="stylesheet" href="./docs.css">
+  <script defer src="../app.js"></script>
+  <script defer src="./docs.js"></script>
+</head>
+<body>
+<a href="#content" class="skip">Skip to content</a>
+<header><div class="bar">
+  <a class="brand" href="../index.html"><img src="../assets/brand/daymark-mark-64.png" srcset="../assets/brand/daymark-mark-128.png 2x" alt="" width="36" height="36">Daymark</a>
+  <a href="./index.html" class="home">Docs</a>
+  <button id="search-open" hidden>Search <kbd>Ctrl K</kbd></button>
+  <button id="theme" hidden>Light</button>
+  <button id="menu" aria-controls="sidebar" aria-expanded="false" hidden>Menu</button>
+</div></header>
+<div class="shell">
+<nav id="sidebar" aria-label="Docs">
+<strong>Start here</strong>
+<a href="index.html">Documentation</a>
+<a href="install.html">Install Daymark</a>
+<a href="getting-started.html">Your first day</a>
+<a href="how-daymark-works.html">How Daymark works</a>
+<strong>Plan &amp; write</strong>
+<a href="daily-notes.html">Daily notes &amp; timeline</a>
+<a href="editor-modes.html">Editor modes</a>
+<a href="omnisearch.html">Omnisearch &amp; Find</a>
+<a href="cards.html">Cards &amp; slash menu</a>
+<a href="tasks-projects.html">Tasks, projects &amp; recurrence</a>
+<a href="themes.html">Themes &amp; templates</a>
+<strong>Connect &amp; share</strong>
+<a href="mcp-agents.html">Agents &amp; MCP</a>
+<a href="publishing.html">Static publishing</a>
+<a href="sync.html">Self-hosted sync</a>
+<strong>Reference</strong>
+<a href="shortcuts.html">Keyboard shortcuts</a>
+<a href="cli.html">CLI reference</a>
+<strong>About &amp; help</strong>
+<a href="security.html" aria-current="page">Security &amp; offline seal</a>
+<a href="troubleshooting.html">Troubleshooting &amp; FAQ</a>
+</nav>
+<main id="content">
+<p class="eyebrow">Daymark · v0.2</p>
+<h1>Security &amp; offline seal</h1>
+<p class="intro">Daymark can read local files. The desktop app and its built-in MCP server have no network capability.</p>
+<h2 id="network">What the seal checks</h2>
+<p>The core Blood 0.0.26 manifests declare no <code>.Net</code> capability. The desktop, publisher, CLI and MCP server run in the same executable. The MCP server uses local standard input and output.</p>
+<p>After a macOS build, run this in the source checkout.</p>
+<pre><code>bash scripts/check-seal.sh out/daymark</code></pre>
+<p>The script checks manifests and inspects the supplied binary for known network libraries and imported symbols. It uses <code>otool</code> and <code>nm</code> on macOS, or <code>ldd</code> and <code>nm</code> on Linux. Running without a binary checks only manifests.</p>
+<h2 id="local">Protect local files</h2>
+<p>Anyone who can read the workspace may see note bodies, earlier revisions and search data. Protect your OS account, backups, exported Markdown and screenshots. Use disk encryption for storage protection.</p>
+<h2 id="access">What can leave the computer?</h2>
+<ul><li><a href="mcp-agents.html">MCP clients</a> can pass text to model providers. Read-only mode still permits reading the workspace. Use a separate home for limited access.</li>
+<li><a href="publishing.html">Publishing</a> writes local files. Uploading them shares the generated pages, feed, images and search data.</li>
+<li><a href="sync.html">daymark-sync</a> sends Markdown and deletions. The server can read the history, including previous versions of deleted notes. Keep its HTTP connection inside a protected transport.</li></ul>
+<nav class="pager" aria-label="Adjacent pages">
+<a rel="prev" href="cli.html">← CLI reference</a>
+<a rel="next" href="troubleshooting.html">Troubleshooting &amp; FAQ →</a>
+</nav>
+</main>
+<nav class="toc" aria-label="On this page">
+<strong>On this page</strong>
+<a href="#network">What the seal checks</a>
+<a href="#local">Protect local files</a>
+<a href="#access">What can leave the computer?</a>
+</nav>
+</div>
+<dialog aria-label="Search documentation">
+  <div class="query"><input id="query" type="search" placeholder="Search the docs" aria-label="Search the docs" autofocus><button id="close">Close</button></div>
+  <div id="results" aria-live="polite"></div>
+</dialog>
+</body>
+</html>

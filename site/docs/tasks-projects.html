@@ -1,0 +1,95 @@
+<!doctype html>
+<html lang="en" data-theme="dark">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Tasks, projects &amp; recurrence · Daymark Docs</title>
+  <meta name="description" content="Organize work across notes by due date and priority, or follow a project across the board.">
+  <script src="../theme-init.js"></script>
+  <link rel="icon" href="../assets/brand/favicon.png">
+  <link rel="stylesheet" href="../styles.css">
+  <link rel="stylesheet" href="./docs.css">
+  <script defer src="../app.js"></script>
+  <script defer src="./docs.js"></script>
+</head>
+<body>
+<a href="#content" class="skip">Skip to content</a>
+<header><div class="bar">
+  <a class="brand" href="../index.html"><img src="../assets/brand/daymark-mark-64.png" srcset="../assets/brand/daymark-mark-128.png 2x" alt="" width="36" height="36">Daymark</a>
+  <a href="./index.html" class="home">Docs</a>
+  <button id="search-open" hidden>Search <kbd>Ctrl K</kbd></button>
+  <button id="theme" hidden>Light</button>
+  <button id="menu" aria-controls="sidebar" aria-expanded="false" hidden>Menu</button>
+</div></header>
+<div class="shell">
+<nav id="sidebar" aria-label="Docs">
+<strong>Start here</strong>
+<a href="index.html">Documentation</a>
+<a href="install.html">Install Daymark</a>
+<a href="getting-started.html">Your first day</a>
+<a href="how-daymark-works.html">How Daymark works</a>
+<strong>Plan &amp; write</strong>
+<a href="daily-notes.html">Daily notes &amp; timeline</a>
+<a href="editor-modes.html">Editor modes</a>
+<a href="omnisearch.html">Omnisearch &amp; Find</a>
+<a href="cards.html">Cards &amp; slash menu</a>
+<a href="tasks-projects.html" aria-current="page">Tasks, projects &amp; recurrence</a>
+<a href="themes.html">Themes &amp; templates</a>
+<strong>Connect &amp; share</strong>
+<a href="mcp-agents.html">Agents &amp; MCP</a>
+<a href="publishing.html">Static publishing</a>
+<a href="sync.html">Self-hosted sync</a>
+<strong>Reference</strong>
+<a href="shortcuts.html">Keyboard shortcuts</a>
+<a href="cli.html">CLI reference</a>
+<strong>About &amp; help</strong>
+<a href="security.html">Security &amp; offline seal</a>
+<a href="troubleshooting.html">Troubleshooting &amp; FAQ</a>
+</nav>
+<main id="content">
+<p class="eyebrow">Daymark · v0.2</p>
+<h1>Tasks, projects &amp; recurrence</h1>
+<p class="intro">Organize work across notes by due date and priority, or follow a project across the board.</p>
+<h2 id="due">Filter work by date</h2>
+<p>Open <strong>Open Tasks</strong> with Cmd+2 or Ctrl+2. Each checkbox belongs to its original note. Add a due date and priority on that line.</p>
+<pre><code>- [ ] Confirm the ferry with @maya !!! due:2027-01-08
+- [ ] Order paper !! #design
+- [ ] Collect reference photos !</code></pre>
+<p>Use <code>!!!</code> for high, <code>!!</code> for medium and <code>!</code> for low. Daymark also recognizes <code>@2027-01-08</code> and <code>&gt;2027-01-08</code> as dates.</p>
+<p>A task without an explicit date inherits its daily note’s date. Other undated tasks appear in <strong>Someday</strong>. Use <strong>Overdue</strong>, <strong>Today</strong> or <strong>Upcoming</strong> for dated open tasks.</p>
+<figure><a href="../assets/shots/daymark-tasks-2560.png"><img loading="lazy" src="../assets/shots/daymark-tasks-1280.png" srcset="../assets/shots/daymark-tasks-1280.png 1280w, ../assets/shots/daymark-tasks-2560.png 2560w" sizes="(max-width: 760px) 96vw, 740px" alt="The Tasks view collects work across daily notes and projects." width="2560" height="1640"></a><figcaption>The Tasks view collects work across daily notes and projects.</figcaption></figure>
+<h2 id="repeat">Repeat a task</h2>
+<pre><code>- [ ] Check the timetable due:2027-01-04 every:week</code></pre>
+<p>Check the task in Daymark. The completed line stays in the note and the next open occurrence is due January 11. Reopening a task does not remove the new occurrence.</p>
+<p>Choose <code>every:day</code>, <code>every:weekday</code>, <code>every:week</code> or <code>every:month</code>. Weekdays skip weekends. Monthly dates stop at the last day of a shorter month.</p>
+<h2 id="board">Move work across the board</h2>
+<p>Open <strong>Project Board</strong> with Cmd+5 or Ctrl+5. Choose a project or <strong>All projects</strong>, then filter by priority or due date. Use the arrows on a task to move it between columns.</p>
+<figure><a href="../assets/shots/daymark-projects-2560.png"><img loading="lazy" src="../assets/shots/daymark-projects-1280.png" srcset="../assets/shots/daymark-projects-1280.png 1280w, ../assets/shots/daymark-projects-2560.png 2560w" sizes="(max-width: 760px) 96vw, 740px" alt="River Guide has work in Planning, Active, Waiting and Done." width="2560" height="1640"></a><figcaption>River Guide has work in Planning, Active, Waiting and Done.</figcaption></figure>
+<h3 id="project">Create a project from Markdown</h3>
+<p>Put a file named <code>projects/Ferry.md</code> in an <a href="how-daymark-works.html#markdown">import folder</a>. Use these headings and import the folder. The project ID is <code>projects/Ferry</code>.</p>
+<pre><code>## Planning
+- [ ] Choose a route
+## Active
+- [ ] Check the weather
+## Waiting
+- [ ] Get the permit
+## Done
+- [x] Call the dock</code></pre>
+<nav class="pager" aria-label="Adjacent pages">
+<a rel="prev" href="cards.html">← Cards &amp; slash menu</a>
+<a rel="next" href="themes.html">Themes &amp; templates →</a>
+</nav>
+</main>
+<nav class="toc" aria-label="On this page">
+<strong>On this page</strong>
+<a href="#due">Filter work by date</a>
+<a href="#repeat">Repeat a task</a>
+<a href="#board">Move work across the board</a>
+</nav>
+</div>
+<dialog aria-label="Search documentation">
+  <div class="query"><input id="query" type="search" placeholder="Search the docs" aria-label="Search the docs" autofocus><button id="close">Close</button></div>
+  <div id="results" aria-live="polite"></div>
+</dialog>
+</body>
+</html>

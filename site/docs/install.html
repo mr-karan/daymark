@@ -1,0 +1,97 @@
+<!doctype html>
+<html lang="en" data-theme="dark">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Install Daymark · Daymark Docs</title>
+  <meta name="description" content="Choose a build for Apple Silicon or Linux, check the download and open Daymark.">
+  <script src="../theme-init.js"></script>
+  <link rel="icon" href="../assets/brand/favicon.png">
+  <link rel="stylesheet" href="../styles.css">
+  <link rel="stylesheet" href="./docs.css">
+  <script defer src="../app.js"></script>
+  <script defer src="./docs.js"></script>
+</head>
+<body>
+<a href="#content" class="skip">Skip to content</a>
+<header><div class="bar">
+  <a class="brand" href="../index.html"><img src="../assets/brand/daymark-mark-64.png" srcset="../assets/brand/daymark-mark-128.png 2x" alt="" width="36" height="36">Daymark</a>
+  <a href="./index.html" class="home">Docs</a>
+  <button id="search-open" hidden>Search <kbd>Ctrl K</kbd></button>
+  <button id="theme" hidden>Light</button>
+  <button id="menu" aria-controls="sidebar" aria-expanded="false" hidden>Menu</button>
+</div></header>
+<div class="shell">
+<nav id="sidebar" aria-label="Docs">
+<strong>Start here</strong>
+<a href="index.html">Documentation</a>
+<a href="install.html" aria-current="page">Install Daymark</a>
+<a href="getting-started.html">Your first day</a>
+<a href="how-daymark-works.html">How Daymark works</a>
+<strong>Plan &amp; write</strong>
+<a href="daily-notes.html">Daily notes &amp; timeline</a>
+<a href="editor-modes.html">Editor modes</a>
+<a href="omnisearch.html">Omnisearch &amp; Find</a>
+<a href="cards.html">Cards &amp; slash menu</a>
+<a href="tasks-projects.html">Tasks, projects &amp; recurrence</a>
+<a href="themes.html">Themes &amp; templates</a>
+<strong>Connect &amp; share</strong>
+<a href="mcp-agents.html">Agents &amp; MCP</a>
+<a href="publishing.html">Static publishing</a>
+<a href="sync.html">Self-hosted sync</a>
+<strong>Reference</strong>
+<a href="shortcuts.html">Keyboard shortcuts</a>
+<a href="cli.html">CLI reference</a>
+<strong>About &amp; help</strong>
+<a href="security.html">Security &amp; offline seal</a>
+<a href="troubleshooting.html">Troubleshooting &amp; FAQ</a>
+</nav>
+<main id="content">
+<p class="eyebrow">Daymark · v0.2</p>
+<h1>Install Daymark</h1>
+<p class="intro">Choose a build for Apple Silicon or Linux, check the download and open Daymark.</p>
+<h2 id="packages">Choose a package</h2>
+<p>Open <a href="https://github.com/mr-karan/daymark/releases">Releases</a>. Use the version listed there in place of the planned 0.2.0 examples. Download the matching <code>.sha256</code> file to the same folder.</p>
+<h3 id="verify">Verify the download</h3>
+<p>In that folder, run the command for your package. Continue only if the result says <code>OK</code>.</p>
+<pre><code>shasum -a 256 -c Daymark-0.2.0-arm64.dmg.sha256</code></pre>
+<pre><code>sha256sum -c Daymark-0.2.0-linux-amd64.deb.sha256</code></pre>
+<h2 id="macos">macOS 15 or later</h2>
+<p>On Apple Silicon, open the <code>arm64.dmg</code> disk image or unpack the <code>arm64.zip</code> archive.</p>
+<p>Drag Daymark into Applications and open it. The pre-release is ad-hoc signed and Apple hasn’t notarized it. If macOS blocks it, go to <strong>System Settings → Privacy &amp; Security → Open Anyway</strong>. Confirm the prompt.</p>
+<details><summary>Terminal fallback for a verified download</summary>
+<p>This removes the quarantine flag from the app. Check the release checksum first.</p>
+<pre><code>xattr -dr com.apple.quarantine /Applications/Daymark.app</code></pre></details>
+<h3 id="terminal">Use Daymark in Terminal</h3>
+<p>The app contains the command-line program. Define a shortcut for this shell session to follow the examples in these docs.</p>
+<pre><code>daymark() { /Applications/Daymark.app/Contents/MacOS/Daymark "$@"; }
+daymark --version</code></pre>
+<h2 id="linux">Linux</h2>
+<p>Check <code>uname -m</code>. Choose <code>amd64</code> for x86_64 or <code>arm64</code> for aarch64. The Debian package requires <code>libc6 &gt;= 2.38</code>.</p>
+<h3 id="deb">Debian package</h3>
+<p>Open the matching .deb in the package installer or run the command for your processor.</p>
+<pre><code>sudo apt install ./Daymark-0.2.0-linux-amd64.deb</code></pre>
+<pre><code>sudo apt install ./Daymark-0.2.0-linux-arm64.deb</code></pre>
+<h3 id="archive">Linux tar archive</h3>
+<p>The archive contains <code>opt/</code> and <code>usr/</code>. Review its contents before installing system-wide. Use the matching architecture and avoid overwriting an existing install.</p>
+<pre><code>tar -tzf Daymark-0.2.0-linux-amd64.tar.gz
+sudo tar -xzf Daymark-0.2.0-linux-amd64.tar.gz -C /</code></pre>
+<p>The archive bundles <code>libwgpu_native.so</code>. You supply system libraries, including Vulkan, Wayland, XCB, FreeType, HarfBuzz and Fontconfig. Launch <code>daymark</code> or open Daymark in the application menu.</p>
+<nav class="pager" aria-label="Adjacent pages">
+<a rel="prev" href="index.html">← Documentation</a>
+<a rel="next" href="getting-started.html">Your first day →</a>
+</nav>
+</main>
+<nav class="toc" aria-label="On this page">
+<strong>On this page</strong>
+<a href="#packages">Choose a package</a>
+<a href="#macos">macOS 15 or later</a>
+<a href="#linux">Linux</a>
+</nav>
+</div>
+<dialog aria-label="Search documentation">
+  <div class="query"><input id="query" type="search" placeholder="Search the docs" aria-label="Search the docs" autofocus><button id="close">Close</button></div>
+  <div id="results" aria-live="polite"></div>
+</dialog>
+</body>
+</html>

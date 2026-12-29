@@ -1,0 +1,86 @@
+<!doctype html>
+<html lang="en" data-theme="dark">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Editor modes · Daymark Docs</title>
+  <meta name="description" content="Use Source to see every character, Live to edit with formatting, and Read to review the finished note.">
+  <script src="../theme-init.js"></script>
+  <link rel="icon" href="../assets/brand/favicon.png">
+  <link rel="stylesheet" href="../styles.css">
+  <link rel="stylesheet" href="./docs.css">
+  <script defer src="../app.js"></script>
+  <script defer src="./docs.js"></script>
+</head>
+<body>
+<a href="#content" class="skip">Skip to content</a>
+<header><div class="bar">
+  <a class="brand" href="../index.html"><img src="../assets/brand/daymark-mark-64.png" srcset="../assets/brand/daymark-mark-128.png 2x" alt="" width="36" height="36">Daymark</a>
+  <a href="./index.html" class="home">Docs</a>
+  <button id="search-open" hidden>Search <kbd>Ctrl K</kbd></button>
+  <button id="theme" hidden>Light</button>
+  <button id="menu" aria-controls="sidebar" aria-expanded="false" hidden>Menu</button>
+</div></header>
+<div class="shell">
+<nav id="sidebar" aria-label="Docs">
+<strong>Start here</strong>
+<a href="index.html">Documentation</a>
+<a href="install.html">Install Daymark</a>
+<a href="getting-started.html">Your first day</a>
+<a href="how-daymark-works.html">How Daymark works</a>
+<strong>Plan &amp; write</strong>
+<a href="daily-notes.html">Daily notes &amp; timeline</a>
+<a href="editor-modes.html" aria-current="page">Editor modes</a>
+<a href="omnisearch.html">Omnisearch &amp; Find</a>
+<a href="cards.html">Cards &amp; slash menu</a>
+<a href="tasks-projects.html">Tasks, projects &amp; recurrence</a>
+<a href="themes.html">Themes &amp; templates</a>
+<strong>Connect &amp; share</strong>
+<a href="mcp-agents.html">Agents &amp; MCP</a>
+<a href="publishing.html">Static publishing</a>
+<a href="sync.html">Self-hosted sync</a>
+<strong>Reference</strong>
+<a href="shortcuts.html">Keyboard shortcuts</a>
+<a href="cli.html">CLI reference</a>
+<strong>About &amp; help</strong>
+<a href="security.html">Security &amp; offline seal</a>
+<a href="troubleshooting.html">Troubleshooting &amp; FAQ</a>
+</nav>
+<main id="content">
+<p class="eyebrow">Daymark · v0.2</p>
+<h1>Editor modes</h1>
+<p class="intro">Use Source to see every character, Live to edit with formatting, and Read to review the finished note.</p>
+<h2 id="source">Source</h2>
+<p>In Edit mode, press Shift+Cmd+L or Shift+Ctrl+L to switch between Source and Live. Choose Source to see Markdown markers on every line. Type <code>[[</code> to choose a linked note.</p>
+<pre><code>## Ferry crossings
+Take the ==east bank== past ~~Old Bridge~~.
+See [[River Guide|the route map]].
+![Daymark](logo.png)</code></pre>
+<h2 id="live">Live</h2>
+<p>Live reveals the source on the active line and formats the others. Move to another line to preview the change.</p>
+<figure><a href="../assets/shots/daymark-live-preview-2560.png"><img loading="lazy" src="../assets/shots/daymark-live-preview-1280.png" srcset="../assets/shots/daymark-live-preview-1280.png 1280w, ../assets/shots/daymark-live-preview-2560.png 2560w" sizes="(max-width: 760px) 96vw, 740px" alt="Live shows the Markdown on the line under the cursor." width="2560" height="1640"></a><figcaption>Live shows the Markdown on the line under the cursor.</figcaption></figure>
+<h2 id="read">Read</h2>
+<p>Press Cmd+E or Ctrl+E for Read. Tables, fenced code, highlights and local images render in place. Store <code>logo.png</code> in the workspace’s <code>assets/</code> folder for the example above. Return to Edit to change the text.</p>
+<figure><a href="../assets/shots/daymark-read-rich-2560.png"><img loading="lazy" src="../assets/shots/daymark-read-rich-1280.png" srcset="../assets/shots/daymark-read-rich-1280.png 1280w, ../assets/shots/daymark-read-rich-2560.png 2560w" sizes="(max-width: 760px) 96vw, 740px" alt="Read renders a linked route, timetable, Python block and local image." width="2560" height="1640"></a><figcaption>Read renders a linked route, timetable, Python block and local image.</figcaption></figure>
+<h2 id="navigate">Links, outline and history</h2>
+<p>Use <strong>Outline</strong> to jump to a heading. A link can target a heading such as <code>[[River Guide#Active]]</code> or a block such as <code>[[River Guide#^ferry]]</code>.</p>
+<p>Press F2 to rename a note and update incoming links. Choose <strong>Revisions</strong> to review saved changes. Check the diff before restoring an earlier version.</p>
+<nav class="pager" aria-label="Adjacent pages">
+<a rel="prev" href="daily-notes.html">← Daily notes &amp; timeline</a>
+<a rel="next" href="omnisearch.html">Omnisearch &amp; Find →</a>
+</nav>
+</main>
+<nav class="toc" aria-label="On this page">
+<strong>On this page</strong>
+<a href="#source">Source</a>
+<a href="#live">Live</a>
+<a href="#read">Read</a>
+<a href="#navigate">Links, outline and history</a>
+</nav>
+</div>
+<dialog aria-label="Search documentation">
+  <div class="query"><input id="query" type="search" placeholder="Search the docs" aria-label="Search the docs" autofocus><button id="close">Close</button></div>
+  <div id="results" aria-live="polite"></div>
+</dialog>
+</body>
+</html>

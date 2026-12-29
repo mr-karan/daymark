@@ -1,0 +1,90 @@
+<!doctype html>
+<html lang="en" data-theme="dark">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Troubleshooting &amp; FAQ · Daymark Docs</title>
+  <meta name="description" content="Check the workspace path first. Running a command on a different home can make saved notes appear to be missing.">
+  <script src="../theme-init.js"></script>
+  <link rel="icon" href="../assets/brand/favicon.png">
+  <link rel="stylesheet" href="../styles.css">
+  <link rel="stylesheet" href="./docs.css">
+  <script defer src="../app.js"></script>
+  <script defer src="./docs.js"></script>
+</head>
+<body>
+<a href="#content" class="skip">Skip to content</a>
+<header><div class="bar">
+  <a class="brand" href="../index.html"><img src="../assets/brand/daymark-mark-64.png" srcset="../assets/brand/daymark-mark-128.png 2x" alt="" width="36" height="36">Daymark</a>
+  <a href="./index.html" class="home">Docs</a>
+  <button id="search-open" hidden>Search <kbd>Ctrl K</kbd></button>
+  <button id="theme" hidden>Light</button>
+  <button id="menu" aria-controls="sidebar" aria-expanded="false" hidden>Menu</button>
+</div></header>
+<div class="shell">
+<nav id="sidebar" aria-label="Docs">
+<strong>Start here</strong>
+<a href="index.html">Documentation</a>
+<a href="install.html">Install Daymark</a>
+<a href="getting-started.html">Your first day</a>
+<a href="how-daymark-works.html">How Daymark works</a>
+<strong>Plan &amp; write</strong>
+<a href="daily-notes.html">Daily notes &amp; timeline</a>
+<a href="editor-modes.html">Editor modes</a>
+<a href="omnisearch.html">Omnisearch &amp; Find</a>
+<a href="cards.html">Cards &amp; slash menu</a>
+<a href="tasks-projects.html">Tasks, projects &amp; recurrence</a>
+<a href="themes.html">Themes &amp; templates</a>
+<strong>Connect &amp; share</strong>
+<a href="mcp-agents.html">Agents &amp; MCP</a>
+<a href="publishing.html">Static publishing</a>
+<a href="sync.html">Self-hosted sync</a>
+<strong>Reference</strong>
+<a href="shortcuts.html">Keyboard shortcuts</a>
+<a href="cli.html">CLI reference</a>
+<strong>About &amp; help</strong>
+<a href="security.html">Security &amp; offline seal</a>
+<a href="troubleshooting.html" aria-current="page">Troubleshooting &amp; FAQ</a>
+</nav>
+<main id="content">
+<p class="eyebrow">Daymark · v0.2</p>
+<h1>Troubleshooting &amp; FAQ</h1>
+<p class="intro">Check the workspace path first. Running a command on a different home can make saved notes appear to be missing.</p>
+<h2 id="open">macOS won’t open Daymark</h2>
+<p>Try opening the app from Applications first. For a verified download, choose <strong>System Settings → Privacy &amp; Security → Open Anyway</strong>. See <a href="install.html#macos">the installation guide</a> for the fallback.</p>
+<h2 id="linux">The Linux package won’t install</h2>
+<p>Check <code>uname -m</code> and <code>ldd --version</code>. The Debian package needs libc6 2.38 or newer. The tar archive also needs compatible system libraries. Check your Vulkan driver if the app cannot render.</p>
+<h2 id="missing">Where are my notes?</h2>
+<p>Check the <a href="how-daymark-works.html#home">default folder</a> and any <code>--home</code> override. Run <code>daymark stats --json</code> on the expected home. A sample River Guide workspace can mean you opened a different folder.</p>
+<h2 id="search">Search misses a note</h2>
+<p>Press Tab in Omnisearch to return to Vault. Remove quotes and exclusions. If <code>daymark doctor</code> reports a broken search index, back up the database and close Daymark. Run <code>daymark doctor --repair</code> and check again.</p>
+<h2 id="agent">An agent sees no notes or can’t edit</h2>
+<p>Call <code>daymark_workspace_info</code> and compare the absolute home path and note count. Read-only mode exposes 14 tools and can open an empty in-memory workspace when the file is missing. Reconnect after changing the <a href="mcp-agents.html">client config</a>.</p>
+<h2 id="publish">Publish rejects the output folder</h2>
+<p>Choose a new empty directory. Keep <code>.daymark-site</code> with an existing generated site. Check for files that would collide with the new output. The clean flag does not grant permission to overwrite unrelated files.</p>
+<h2 id="sync">Why are there conflict copies?</h2>
+<p>Two devices changed the same note. Compare the copy under <code>conflicts/</code> with the server version before the next push. If the server was restored, follow <a href="sync.html#restore">the cursor reset procedure</a>.</p>
+<h2 id="backup">Does sync replace a backup?</h2>
+<p>No. Sync propagates deletions. Save a <a href="how-daymark-works.html#backup">database backup</a> and your attachments separately.</p>
+<nav class="pager" aria-label="Adjacent pages">
+<a rel="prev" href="security.html">← Security &amp; offline seal</a>
+</nav>
+</main>
+<nav class="toc" aria-label="On this page">
+<strong>On this page</strong>
+<a href="#open">macOS won’t open Daymark</a>
+<a href="#linux">The Linux package won’t install</a>
+<a href="#missing">Where are my notes?</a>
+<a href="#search">Search misses a note</a>
+<a href="#agent">An agent sees no notes or can’t edit</a>
+<a href="#publish">Publish rejects the output folder</a>
+<a href="#sync">Why are there conflict copies?</a>
+<a href="#backup">Does sync replace a backup?</a>
+</nav>
+</div>
+<dialog aria-label="Search documentation">
+  <div class="query"><input id="query" type="search" placeholder="Search the docs" aria-label="Search the docs" autofocus><button id="close">Close</button></div>
+  <div id="results" aria-live="polite"></div>
+</dialog>
+</body>
+</html>

@@ -1,0 +1,152 @@
+<!doctype html>
+<html lang="en" data-theme="dark">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Daymark · Plan your day. Keep every note.</title>
+  <meta name="description" content="A native, offline Markdown planner for macOS and Linux. Schedule time, keep project notes and track recurring tasks in one local workspace.">
+  <meta property="og:title" content="Daymark · Plan your day. Keep every note.">
+  <meta property="og:type" content="website">
+  <meta property="og:url" content="https://mr-karan.github.io/daymark/">
+  <meta property="og:image" content="https://mr-karan.github.io/daymark/assets/og-card.png">
+  <meta property="og:image:alt" content="Daymark, an offline planner for macOS and Linux">
+  <meta name="twitter:card" content="summary_large_image">
+  <script src="./theme-init.js"></script>
+  <link rel="icon" href="./assets/brand/favicon.png">
+  <link rel="apple-touch-icon" href="./assets/brand/daymark-mark-180.png">
+  <link rel="stylesheet" href="./styles.css">
+  <script defer src="./app.js"></script>
+</head>
+<body>
+<a href="#content" class="skip">Skip to content</a>
+<header><div class="bar">
+  <a class="brand" href="./index.html"><img src="./assets/brand/daymark-mark-64.png" srcset="./assets/brand/daymark-mark-128.png 2x" alt="" width="36" height="36">Daymark</a>
+  <nav aria-label="Main">
+    <a href="#features">Features</a><a href="#agents">Agents</a><a href="#privacy">Privacy</a>
+    <a href="#download">Download</a><a href="./docs/">Docs</a><a href="https://github.com/mr-karan/daymark">GitHub ↗</a>
+  </nav>
+  <button id="theme" hidden>Light</button>
+</div></header>
+<main id="content" class="landing">
+  <section class="hero">
+    <div class="eyebrow"><i></i> Daymark v0.2 · Preview</div>
+    <h1>Plan your day. <span>Keep every note.</span></h1>
+    <p class="lead">Write in Markdown, move tasks on a timeline and keep your project notes close. Daymark works offline on macOS and Linux.</p>
+    <div class="actions">
+      <a href="#download" class="button primary" id="download-link">Download Daymark</a>
+      <a href="./docs/" class="button">Read the docs</a>
+      <a href="https://github.com/mr-karan/daymark">GitHub ↗</a>
+    </div>
+    <details class="sign"><summary>Opening the macOS pre-release</summary><p>Drag Daymark into Applications and open it. The pre-release is ad-hoc signed and Apple hasn’t notarized it. If macOS blocks it, go to <strong>System Settings → Privacy &amp; Security → Open Anyway</strong>. Confirm the prompt.</p>
+<details><summary>Terminal fallback for a verified download</summary>
+<p>This removes the quarantine flag from the app. Check the release checksum first.</p>
+<pre><code>xattr -dr com.apple.quarantine /Applications/Daymark.app</code></pre></details></details>
+    <div class="frame" id="hero"><img fetchpriority="high" src="./assets/shots/daymark-dark-1280.png" srcset="./assets/shots/daymark-dark-1280.png 1280w, ./assets/shots/daymark-dark-2560.png 2560w" sizes="(max-width: 760px) 96vw, 1120px" alt="Daily note with the River Guide tasks, month calendar and timeline" width="2560" height="1640"></div>
+  </section>
+  <section class="metrics" aria-label="Measured footprint">
+    <dl>
+      <div><dt>App bundle</dt><dd>9.55 MB</dd></div>
+      <div><dt>Peak memory</dt><dd>86.0 MB</dd></div>
+      <div><dt>Warm editor redraw</dt><dd>312 µs</dd></div>
+      <div><dt>Warm allocations</dt><dd>0</dd></div>
+    </dl>
+    <p>Apple M2 Pro · macOS arm64 · Blood 0.0.26 · 331b8fe</p>
+    <p>Five samples per median. Peak RSS covers a three-frame headless render. Redraw measures scene construction. <a href="./docs/cli.html#bench">Measurement details</a></p>
+  </section>
+  <section id="themes">
+    <div class="eyebrow">Views &amp; themes</div>
+    <h2>Explore the River Guide workspace</h2>
+    <div class="choices" aria-label="Screenshots" role="group">
+      <a href="./assets/shots/daymark-omnisearch-2560.png" data-caption="Search for river across notes, projects and daily plans.">Omnisearch</a>
+      <a href="./assets/shots/daymark-dark-2560.png" data-caption="Today’s note with a calendar and timeline.">Dark</a>
+      <a href="./assets/shots/daymark-light-2560.png" data-caption="The same plan in Daymark Light.">Light</a>
+      <a href="./assets/shots/daymark-cards-dark-2560.png" data-caption="Check off a task without leaving the grid.">Cards</a>
+      <a href="./assets/shots/daymark-cards-light-2560.png" data-caption="Browse checklists and field notes in the light theme.">Light cards</a>
+      <a href="./assets/shots/daymark-projects-2560.png" data-caption="Follow the River Guide from planning to done.">Projects</a>
+      <a href="./assets/shots/daymark-tasks-2560.png" data-caption="See work due today across every note.">Tasks</a>
+      <a href="./assets/shots/daymark-read-rich-2560.png" data-caption="Review a ferry timetable, code and a local image.">Read</a>
+      <a href="./assets/shots/daymark-live-preview-2560.png" data-caption="Edit the active line while the rest stays formatted.">Live</a>
+      <a href="./assets/shots/nord-themes-2560.png" data-caption="Preview the ten built-in themes.">Nord</a>
+      <a href="./assets/shots/catppuccin-mocha-2560.png" data-caption="A daily note in Catppuccin Mocha.">Mocha</a>
+      <a href="./assets/shots/daymark-agent-2560.png" data-caption="Copy setup commands from Help.">Agent setup</a>
+      <a href="./assets/shots/daymark-help-2560.png" data-caption="Find keyboard shortcuts for the desktop app.">Shortcuts</a>
+    </div>
+    <figure id="gallery">
+      <div class="frame"><img loading="lazy" src="./assets/shots/daymark-omnisearch-1280.png" srcset="./assets/shots/daymark-omnisearch-1280.png 1280w, ./assets/shots/daymark-omnisearch-2560.png 2560w" sizes="(max-width: 760px) 96vw, 1120px" alt="Search for river across notes, projects and daily plans." width="2560" height="1640"></div>
+      <figcaption aria-live="polite">Search for river across notes, projects and daily plans.</figcaption>
+    </figure>
+  </section>
+  <section id="features">
+    <div class="eyebrow">Features</div>
+    <h2>What can you do with a note?</h2>
+    <div class="grid">
+      <a href="./docs/daily-notes.html"><code>09:00 – 10:30</code><h3>Daily notes & timeline ↗</h3><p>Drag a block to reschedule your morning. Daymark updates the time in your Markdown.</p></a>
+      <a href="./docs/omnisearch.html"><code>⌘ K</code><h3>Omnisearch ↗</h3><p>Find a half-remembered phrase across notes. Press Tab to search just the open note.</p></a>
+      <a href="./docs/cards.html"><code>/task</code><h3>Cards & slash menu ↗</h3><p>Pin a checklist in a Keep-style grid. Type / in the editor to insert a task, table or time block.</p></a>
+      <a href="./docs/tasks-projects.html"><code>every:week</code><h3>Tasks across projects ↗</h3><p>See what’s overdue on one board. Check off a recurring task to create the next one.</p></a>
+      <a href="./docs/publishing.html"><code>daymark publish</code><h3>Static publishing ↗</h3><p>Turn a workspace into a site with linked notes, local images, search and a feed.</p></a>
+      <a href="./docs/sync.html"><code>daymark-sync</code><h3>Self-hosted sync ↗</h3><p>Run your own server. If two devices edit the same note, keep both versions.</p></a>
+    </div>
+  </section>
+  <section id="agents">
+    <div class="eyebrow">Agents · MCP</div>
+    <h2>Ask what’s due today</h2>
+    <p>Give an agent read-only access to one workspace. It can find a note or draft a briefing with your open tasks. Your client decides what leaves your device.</p>
+    <p><a href="./docs/mcp-agents.html">See all 25 tools and check access →</a></p>
+    <div class="setup">
+  <noscript><p>Run <code>daymark mcp prompt</code> for setup instructions. Replace <code>claude</code> below with <code>codex</code>, <code>cursor</code>, <code>opencode</code> or <code>json</code> for T3 Code.</p>
+  <pre><code>daymark mcp setup --read-only --format claude</code></pre></noscript>
+  <div id="setup" hidden>
+    <div role="tablist" aria-label="Agent client">
+      <button role="tab" id="claude" aria-controls="config" aria-selected="true">Claude Code</button>
+      <button role="tab" id="codex" aria-controls="config" aria-selected="false" tabindex="-1">Codex</button>
+      <button role="tab" id="cursor" aria-controls="config" aria-selected="false" tabindex="-1">Cursor</button>
+      <button role="tab" id="opencode" aria-controls="config" aria-selected="false" tabindex="-1">OpenCode</button>
+      <button role="tab" id="json" aria-controls="config" aria-selected="false" tabindex="-1">T3 Code</button>
+    </div>
+    <div id="config" role="tabpanel" aria-labelledby="claude">
+      <div class="paths">
+        <label>Daymark binary<input id="binary" spellcheck="false" value="/Applications/Daymark.app/Contents/MacOS/Daymark"></label>
+        <label>Workspace folder<input id="workspace" spellcheck="false" placeholder="/Users/you/Library/Application Support/Daymark"></label>
+      </div>
+      <p id="invalid" role="alert" hidden>Enter an absolute path starting with / for both fields.</p>
+      <label><input type="checkbox" id="readonly" checked aria-describedby="permission"> Read-only</label>
+      <span id="permission" hidden>Agents can edit and delete notes in this workspace.</span>
+      <p>Setup prompt</p>
+      <pre class="prompt"><code id="prompt"></code></pre>
+      <p id="destination"></p>
+      <pre><code id="snippet"></code></pre>
+    </div>
+  </div>
+</div>
+  </section>
+  <section id="privacy">
+    <div class="eyebrow">Offline-first &amp; privacy</div>
+    <h2>Where your notes go</h2>
+    <dl class="ledger">
+      <div><dt>On your computer</dt><dd>Daymark keeps notes, revisions and its search index in a local SQLite database with a write-ahead log (WAL).</dd></div>
+      <div><dt>Network access</dt><dd>The desktop app and local MCP server have zero <code>.Net</code> capability. <a href="./docs/security.html">How the offline seal works</a></dd></div>
+      <div><dt>Files you own</dt><dd>Import and export Markdown or <a href="./docs/how-daymark-works.html#backup">back up the database</a>. Keep a separate copy of your attachments.</dd></div>
+      <div><dt>Between devices</dt><dd>Only the separate, optional <code>daymark-sync</code> command sends note changes to your server. <a href="./docs/sync.html">Set up sync</a></dd></div>
+    </dl>
+  </section>
+  <section id="download">
+    <div class="eyebrow">Download</div>
+    <h2>Get Daymark</h2>
+    <p>Check <a href="https://github.com/mr-karan/daymark/releases">GitHub Releases</a> for available builds. These are the planned filenames for <code>v0.2.0-blood.1</code>. Match the version to your download.</p>
+    <dl class="ledger">
+      <div><dt>Apple Silicon · macOS 15+</dt><dd><a href="https://github.com/mr-karan/daymark/releases">Daymark-0.2.0-arm64.dmg</a><br><a href="https://github.com/mr-karan/daymark/releases">Daymark-0.2.0-arm64.zip</a></dd></div>
+      <div><dt>Linux · amd64</dt><dd><a href="https://github.com/mr-karan/daymark/releases">Daymark-0.2.0-linux-amd64.deb</a><br><a href="https://github.com/mr-karan/daymark/releases">Daymark-0.2.0-linux-amd64.tar.gz</a></dd></div>
+      <div><dt>Linux · arm64</dt><dd><a href="https://github.com/mr-karan/daymark/releases">Daymark-0.2.0-linux-arm64.deb</a><br><a href="https://github.com/mr-karan/daymark/releases">Daymark-0.2.0-linux-arm64.tar.gz</a></dd></div>
+    </dl>
+    <p>SHA-256 checksums · Published with each release in .sha256 files</p>
+    <details><summary>Check a download</summary><p>Save the matching checksum beside the package. Run the command for your platform and look for <code>OK</code>.</p>
+      <pre><code>shasum -a 256 -c Daymark-0.2.0-arm64.dmg.sha256</code></pre>
+      <pre><code>sha256sum -c Daymark-0.2.0-linux-amd64.deb.sha256</code></pre>
+    </details>
+    <p><a href="./docs/install.html">Installation instructions for macOS and Linux →</a></p>
+  </section>
+</main>
+<footer class="bar"><a class="brand" href="./index.html"><img src="./assets/brand/daymark-mark-64.png" srcset="./assets/brand/daymark-mark-128.png 2x" alt="" width="36" height="36">Daymark</a><nav aria-label="Footer"><a href="./docs/">Docs</a><a href="https://github.com/mr-karan/daymark/releases">Releases</a><a href="https://github.com/mr-karan/daymark">GitHub</a><a href="https://github.com/mr-karan/daymark/blob/main/ROADMAP.md">Roadmap</a></nav></footer>
+</body>
+</html>

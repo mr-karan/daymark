@@ -1,0 +1,87 @@
+<!doctype html>
+<html lang="en" data-theme="dark">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Documentation · Daymark Docs</title>
+  <meta name="description" content="Choose a starting point for your first note, a project, or a local integration.">
+  <script src="../theme-init.js"></script>
+  <link rel="icon" href="../assets/brand/favicon.png">
+  <link rel="stylesheet" href="../styles.css">
+  <link rel="stylesheet" href="./docs.css">
+  <script defer src="../app.js"></script>
+  <script defer src="./docs.js"></script>
+</head>
+<body>
+<a href="#content" class="skip">Skip to content</a>
+<header><div class="bar">
+  <a class="brand" href="../index.html"><img src="../assets/brand/daymark-mark-64.png" srcset="../assets/brand/daymark-mark-128.png 2x" alt="" width="36" height="36">Daymark</a>
+  <a href="./index.html" class="home">Docs</a>
+  <button id="search-open" hidden>Search <kbd>Ctrl K</kbd></button>
+  <button id="theme" hidden>Light</button>
+  <button id="menu" aria-controls="sidebar" aria-expanded="false" hidden>Menu</button>
+</div></header>
+<div class="shell">
+<nav id="sidebar" aria-label="Docs">
+<strong>Start here</strong>
+<a href="index.html" aria-current="page">Documentation</a>
+<a href="install.html">Install Daymark</a>
+<a href="getting-started.html">Your first day</a>
+<a href="how-daymark-works.html">How Daymark works</a>
+<strong>Plan &amp; write</strong>
+<a href="daily-notes.html">Daily notes &amp; timeline</a>
+<a href="editor-modes.html">Editor modes</a>
+<a href="omnisearch.html">Omnisearch &amp; Find</a>
+<a href="cards.html">Cards &amp; slash menu</a>
+<a href="tasks-projects.html">Tasks, projects &amp; recurrence</a>
+<a href="themes.html">Themes &amp; templates</a>
+<strong>Connect &amp; share</strong>
+<a href="mcp-agents.html">Agents &amp; MCP</a>
+<a href="publishing.html">Static publishing</a>
+<a href="sync.html">Self-hosted sync</a>
+<strong>Reference</strong>
+<a href="shortcuts.html">Keyboard shortcuts</a>
+<a href="cli.html">CLI reference</a>
+<strong>About &amp; help</strong>
+<a href="security.html">Security &amp; offline seal</a>
+<a href="troubleshooting.html">Troubleshooting &amp; FAQ</a>
+</nav>
+<main id="content">
+<p class="eyebrow">Daymark · v0.2</p>
+<h1>Documentation</h1>
+<p class="intro">Choose a starting point for your first note, a project, or a local integration.</p>
+<h2 id="personas">What are you here to do?</h2>
+<div class="grid">
+<a href="getting-started.html"><small>First visit</small><strong>Plan your first day →</strong></a>
+<a href="daily-notes.html"><small>Planners and project leads</small><strong>Turn a note into a schedule →</strong></a>
+<a href="editor-modes.html"><small>Markdown writers</small><strong>Link and format your notes →</strong></a>
+<a href="cli.html"><small>Linux and CLI users</small><strong>Work in the terminal →</strong></a>
+<a href="publishing.html"><small>Publishers and self-hosters</small><strong>Share a static site →</strong></a>
+<a href="mcp-agents.html"><small>Agent builders</small><strong>Connect a client over MCP →</strong></a>
+</div>
+<h2 id="by-type">Browse by type</h2>
+<ul>
+<li><strong>Tutorial</strong> · <a href="install.html">Install Daymark</a> and <a href="getting-started.html">schedule your first task</a>.</li>
+<li><strong>How-to guides</strong> · <a href="cards.html">Organize cards</a>, <a href="tasks-projects.html">plan a project</a> or <a href="sync.html">sync two devices</a>.</li>
+<li><strong>Reference</strong> · Look up <a href="shortcuts.html">shortcuts</a>, <a href="cli.html">commands</a> or <a href="mcp-agents.html#tools">MCP tools</a>.</li>
+<li><strong>Explanation</strong> · Read about <a href="how-daymark-works.html">local storage</a> and the <a href="security.html">offline seal</a>.</li>
+</ul>
+<h2 id="help">Need help?</h2>
+<p><a href="troubleshooting.html">Troubleshoot installation, search, sync or agent access</a>.</p>
+<nav class="pager" aria-label="Adjacent pages">
+<a rel="next" href="install.html">Install Daymark →</a>
+</nav>
+</main>
+<nav class="toc" aria-label="On this page">
+<strong>On this page</strong>
+<a href="#personas">What are you here to do?</a>
+<a href="#by-type">Browse by type</a>
+<a href="#help">Need help?</a>
+</nav>
+</div>
+<dialog aria-label="Search documentation">
+  <div class="query"><input id="query" type="search" placeholder="Search the docs" aria-label="Search the docs" autofocus><button id="close">Close</button></div>
+  <div id="results" aria-live="polite"></div>
+</dialog>
+</body>
+</html>
