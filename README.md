@@ -30,7 +30,7 @@
 - **Themes &amp; Workspace**
   - 10 built-in themes plus custom JSON themes (`⇧⌘T`), drag-resizable sidebar, persisted UI state (theme, sidebar, mode, Live Preview, last note/cursor), Markdown import/export, standalone SQLite WAL backups, and `DAYMARK_STATS=1` session frame telemetry.
 - **Agent-Friendly &amp; Sealed Offline**
-  - Embedded stdio MCP server (`daymark mcp` / `daymark mcp setup` / `--read-only`) exposing **20 tools** (11 read-only, 9 write including guarded `daymark_note_patch` and `daymark_note_rename`).
+  - Embedded stdio MCP server (`daymark mcp` / `daymark mcp setup` / `--read-only`) exposes **25 tools** (14 read-only and 11 write), note and task resources, and four planning prompts.
   - Live desktop control via `daymark ctl` and `daymark_ui_control` (including sandboxed screenshots inside `<workspace>/screenshots/`).
   - See [SKILL.md](SKILL.md) for the full CLI, `ctl`, and MCP tool reference.
   - Declares no `.Net` capability and is checked on macOS and Linux by `scripts/check-seal.sh` for forbidden network libraries and symbols.
@@ -59,13 +59,19 @@ Grab the packages from the [Releases](https://github.com/mr-karan/daymark/releas
 
 ## Agent &amp; CLI Usage
 
+Press `⌘/` or `Ctrl+/` to open **Help**. The **Agent Setup** tab has commands you can copy. Run `daymark --help` for all flags or `daymark completions zsh` for shell completions. Bash and Fish are also supported.
+
+Run `daymark stats --json` for workspace counts. Use `daymark doctor` to check SQLite, the search index, note IDs, desktop state, and custom themes. `doctor --repair` rebuilds the search index and clears the running flag after two minutes without a desktop update. It leaves note content and invalid theme files alone.
+
 ```bash
 # Run the embedded MCP server over stdio
 daymark mcp --home /path/to/workspace
 daymark mcp --read-only --home /path/to/workspace
 
-# Print client JSON config
-daymark mcp setup --home /path/to/workspace
+# Print setup instructions or a read-only client configuration
+daymark mcp prompt
+daymark mcp setup --home /path/to/workspace --read-only
+daymark mcp setup --format codex --read-only --home /path/to/workspace
 
 # Control a running desktop window
 daymark ctl --home /path/to/workspace state

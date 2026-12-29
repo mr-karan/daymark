@@ -240,6 +240,14 @@ priv fn tool_json(mut db: WorkspaceStore, opts: Options, call: mcp.Tool.Call, to
             let lines = split_lines(n.body)
             return std.json.encode<OutlineResult>(OutlineResult { note_id: n.id, headings: outline_of(lines.view_of()) })
         }
+        "daymark_workspace_stats" => return std.json.encode<WorkspaceStats>(workspace_stats(mut db, date)?)
+        "daymark_project_summary" => return projects_json(mut db, call.decode<ProjectArgs>()?.note_id, date)?
+        "daymark_omnisearch" => {
+            let args = call.decode<SearchArgs>()?
+            let matcher = fuzzy.Matcher.new(.Smart)
+            let docs = read_docs(mut db)?
+            return json_field<Vec<OmniHit>>("results", omnisearch(mut matcher, docs.view_of(), args.query, args.limit))
+        }
         "daymark_search" => return search_json(mut db, call.decode<SearchArgs>()?)?
         "daymark_tasks_list" => return tasks_json(mut db, call.decode<TaskArgs>()?, date)?
         "daymark_timeline_get" => return timeline_json(mut db, call.decode<TimelineArgs>()?.date ?? date)?
@@ -251,6 +259,13 @@ priv fn tool_json(mut db: WorkspaceStore, opts: Options, call: mcp.Tool.Call, to
     }
     if opts.read_only { fail bsqlite.Error.Usage }
     let saved = match call.name {
+        "daymark_card_update" => return std.json.encode<NoteMeta>(update_card(mut db, call.decode<CardArgs>()?, now)?)
+        "daymark_task_create" => {
+            let a = call.decode<CreateTaskArgs>()?
+            let id = if a.note_id == "today" { note_id(today) } else { a.note_id.clone() }
+            let input = append_input(mut db, id, task_line(a)?, a.section)?
+            save_input(mut db, input, now)?
+        }
         "daymark_note_write" => {
             let a = call.decode<WriteArgs>()?
             if a.kind.trim().is_empty() { fail bsqlite.Error.Usage }

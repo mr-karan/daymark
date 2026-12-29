@@ -31,7 +31,7 @@ test "MCP session reads, edits, searches, schedules and queues live commands" {
         defer WorkspaceStore.close(move db)
         let s = new_session(false)?
         let list = ready_session(mut s)?
-        assert list.split("\"name\":\"daymark_").len() == 21 && list.contains("daymark_note_delete")
+        assert list.split("\"name\":\"daymark_").len() == 26 && list.contains("daymark_note_delete")
         assert list.contains("daymark_note_outline") && list.contains("daymark_note_patch") && list.contains("daymark_note_rename")
         assert list.contains("daymark_ui_control") && list.contains("daymark_themes_list") && list.contains("toggle_read_mode")
         assert call_rpc(mut s, mut db, "workspace_info", "{}")?.contains("2026-12-28")
@@ -93,7 +93,7 @@ test "MCP note patch returns the saved card metadata" {
 test "read-only MCP session omits mutations and rejects attempts before dispatch" {
     let s = new_session(true)?
     let list = ready_session(mut s)?
-    assert list.split("\"name\":\"daymark_").len() == 12 && !list.contains("daymark_note_delete")
+    assert list.split("\"name\":\"daymark_").len() == 15 && !list.contains("daymark_note_delete")
     assert list.contains("daymark_note_outline") && !list.contains("daymark_note_patch") && !list.contains("daymark_note_rename")
     assert list.contains("daymark_tasks_list") && !list.contains("daymark_note_append") && !list.contains("daymark_ui_control")
     assert s.feed(r#"{"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"daymark_note_append","arguments":{"note_id":"today","line":"no"}}}"#) is .None

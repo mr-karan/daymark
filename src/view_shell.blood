@@ -34,6 +34,7 @@ priv fn symbol(mut v: ui.View<Msg>, name: str, ink: ui.Color) {
         return
     }
     let glyph = match name {
+        "questionmark.circle" => "?"
         "magnifyingglass" => "⚲"
         "calendar" => "▦"
         "plus.circle" => "⊕"
@@ -118,6 +119,7 @@ priv fn sidebar(st: AppState, mut v: ui.View<Msg>, p: DaymarkPalette) {
         nav(mut v, "theme", "paintpalette", p, "Themes", if mac { "⇧⌘T" } else { "⇧^T" }, false, .Themes)
         nav(mut v, "export", "square.and.arrow.up", p, "Export Markdown", "", false, .Export)
         nav(mut v, "backup", "externaldrive", p, "Back up database", "", false, .Backup)
+        nav(mut v, "help", "questionmark.circle", p, "Help", if mac { "⌘/" } else { "^/" }, false, .Help(.Shortcuts))
     }
 }
 
@@ -125,7 +127,13 @@ priv fn shortcuts(st: AppState, mut v: ui.View<Msg>) {
     let cmd = ui.Mods { cmd: true }
     v.key(.Char { ch: 113 }, cmd, .Quit)
     v.key(.Escape, ui.Mods {}, .Dismiss)
+    if st.overlay is .Help(tab) {
+        let next: HelpTab = if tab == .Shortcuts { .Agent } else { .Shortcuts }
+        v.key(.Tab, ui.Mods {}, .Help(next))
+    }
     if st.overlay != .Closed { return }
+    v.key(.Char { ch: 47 }, cmd, .Help(.Shortcuts))
+    if std.os.target_os() == 1u8 { v.key(.Char { ch: 47 }, ui.Mods { ctrl: true }, .Help(.Shortcuts)) }
     v.key(.Char { ch: 101 }, cmd, .ToggleReadMode)
     if std.os.target_os() == 1u8 {
         v.key(.Char { ch: 101 }, ui.Mods { ctrl: true }, .ToggleReadMode)

@@ -7,7 +7,10 @@ pub enum MainView { Editor, Tasks, Review, People, Board, Cards }
 pub enum TaskFilter { All, Open, Due(DueBucket), Done }
 
 @derive(Copy, Eq, Show)
-pub enum Overlay { Closed, Search, Revisions, Themes, Capture, Rename }
+pub enum HelpTab { Shortcuts, Agent }
+
+@derive(Copy, Eq, Show)
+pub enum Overlay { Closed, Search, Revisions, Themes, Capture, Rename, Help(HelpTab) }
 
 pub fn view_slug(view_id: MainView) -> str {
     match view_id {
@@ -231,19 +234,40 @@ priv fn edit_task(body: str, index: u64, edit: TaskEdit, today: DayDate) -> str 
     std.text.join(lines, newline)
 }
 
-priv fn append_input(mut db: WorkspaceStore, id: str, line: str) -> BatchNoteInput needs { std.sys.Fs } fails { bsqlite.Error } {
+priv fn append_input(mut db: WorkspaceStore, id: str, line: str, heading: Option<str> = .None) -> BatchNoteInput needs { std.sys.Fs } fails { bsqlite.Error } {
     if line.trim().is_empty() || line.contains("\n") || line.contains("\r") { fail bsqlite.Error.Usage }
     if db.get_note(id)? is .Some(n) {
         let body = n.body.clone()
         let newline = if body.contains("\r\n") { "\r\n" } else { "\n" }
-        if !body.is_empty() && !body.ends_with("\n") { body.push(newline) }
-        body.push(line)
-        body.push(newline)
+        append_line(mut body, line, newline, heading)?
         return BatchNoteInput { id: id.clone(), kind: n.kind.clone(), title: n.title.clone(), body, expected_rev: .Some(n.rev) }
     }
     if !id.starts_with("daily/") || parse_iso(id[6..id.len()]).is_none() { fail bsqlite.Error.NotFound }
     let title = id[6..id.len()].clone()
-    BatchNoteInput { id: id.clone(), kind: "daily", title: title.clone(), body: "# $title\n\n$line\n", expected_rev: .Some(0) }
+    let body = "# $title\n\n"
+    append_line(mut body, line, "\n", heading)?
+    BatchNoteInput { id: id.clone(), kind: "daily", title: title.clone(), body, expected_rev: .Some(0) }
+}
+
+priv fn append_line(mut body: str, line: str, newline: str, heading: Option<str>) fails { bsqlite.Error } {
+    if !body.is_empty() && !body.ends_with("\n") { body.push(newline) }
+    if heading is .Some(raw) {
+        let name = raw.trim()
+        if name.is_empty() || raw.contains("\n") || raw.contains("\r") { fail bsqlite.Error.Usage }
+        let lines = body.split(newline)
+        let found = false
+        for h in outline_of(lines.view_of()) {
+            if found {
+                lines[h.line] = "$line$newline${lines[h.line]}"
+                body = std.text.join(lines, newline)
+                return
+            }
+            found = h.text == name
+        }
+        if !found { body.push("## $name$newline") }
+    }
+    body.push(line)
+    body.push(newline)
 }
 
 priv fn save_input(mut db: WorkspaceStore, item: BatchNoteInput, now: i64) -> StoredNote needs { std.sys.Fs } fails { bsqlite.Error, RevisionConflict } {

@@ -265,6 +265,13 @@ priv fn custom_palette(spec: CustomThemeSpec) -> DaymarkPalette {
     }
 }
 
+priv fn custom_theme(path: str, mut seen: Set<str>) -> Option<CustomThemeSpec> needs { std.sys.Fs } {
+    let .Some(raw): Option<str> = try std.sys.Fs.read_text(path) else { return .None }
+    let .Ok(spec) = try std.json.decode<CustomThemeSpec>(raw) else { return .None }
+    if spec.slug.trim().is_empty() || spec.name.trim().is_empty() || theme_by_slug(spec.slug).is_some() || !seen.insert(spec.slug.clone()) { return .None }
+    .Some(spec)
+}
+
 pub fn load_custom_themes(home: str) -> Vec<LoadedTheme> needs { std.sys.Fs } {
     let themes = Vec.new<LoadedTheme>()
     let dir = "$home/themes"
@@ -272,9 +279,7 @@ pub fn load_custom_themes(home: str) -> Vec<LoadedTheme> needs { std.sys.Fs } {
     let seen = Set.new<str>()
     for entry in entries {
         if !(entry.kind is .File) || !entry.name.ends_with(".json") { continue }
-        let .Some(raw): Option<str> = try std.sys.Fs.read_text("$dir/${entry.name}") else { continue }
-        let .Ok(spec) = try std.json.decode<CustomThemeSpec>(raw) else { continue }
-        if spec.slug.trim().is_empty() || spec.name.trim().is_empty() || theme_by_slug(spec.slug).is_some() || !seen.insert(spec.slug.clone()) { continue }
+        let .Some(spec) = custom_theme("$dir/${entry.name}", mut seen) else { continue }
         let colors = custom_palette(spec)
         themes.push(LoadedTheme { slug: spec.slug, name: spec.name, dark: spec.dark, colors })
     }

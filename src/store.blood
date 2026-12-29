@@ -530,10 +530,14 @@ pub fn WorkspaceStore.toggle_archive(mut s: WorkspaceStore, id: str) needs { std
     }
 }
 
-pub fn WorkspaceStore.set_card_color(mut s: WorkspaceStore, id: str, slug: str) needs { std.sys.Fs } fails { bsqlite.Error } {
+priv fn validate_color(slug: str) fails { bsqlite.Error } {
     let valid = slug.is_empty()
     for name in CARD_COLORS { if slug == name { valid = true } }
     if !valid { fail bsqlite.Error.Usage }
+}
+
+pub fn WorkspaceStore.set_card_color(mut s: WorkspaceStore, id: str, slug: str) needs { std.sys.Fs } fails { bsqlite.Error } {
+    validate_color(slug)?
     if s.db.exec_params("UPDATE notes SET color=? WHERE id=?", [bsqlite.OwnedVal.text(slug), bsqlite.OwnedVal.text(canonical_note_id(id))])? == 0 {
         fail bsqlite.Error.NotFound
     }

@@ -16,11 +16,13 @@ pub fn store_pragma(mut db: bsqlite.Database, sql: str) -> i64 needs { std.sys.F
     store_int(rows.rows[0], 0)?
 }
 
+pub const FTS_SCHEMA: str = "CREATE VIRTUAL TABLE notes_fts USING fts5(title, body, content='notes', content_rowid='rowid')"
+
 pub fn create_workspace_tables(mut tx: bsqlite.Database) needs { std.sys.Fs } fails { bsqlite.Error } {
     let _ = tx.exec("CREATE TABLE notes (id TEXT PRIMARY KEY, kind TEXT NOT NULL, title TEXT NOT NULL, body TEXT NOT NULL, updated_ms INTEGER NOT NULL, rev INTEGER NOT NULL DEFAULT 1)")?
     let _ = tx.exec("CREATE TABLE note_revisions (id INTEGER PRIMARY KEY AUTOINCREMENT, note_id TEXT NOT NULL, rev INTEGER NOT NULL, body TEXT NOT NULL, saved_ms INTEGER NOT NULL, FOREIGN KEY(note_id) REFERENCES notes(id) ON DELETE CASCADE)")?
     let _ = tx.exec("CREATE INDEX revisions_by_note ON note_revisions(note_id, rev DESC)")?
-    let _ = tx.exec("CREATE VIRTUAL TABLE notes_fts USING fts5(title, body, content='notes', content_rowid='rowid')")?
+    let _ = tx.exec(FTS_SCHEMA)?
     let _ = tx.exec("CREATE TRIGGER notes_ai AFTER INSERT ON notes BEGIN INSERT INTO notes_fts(rowid,title,body) VALUES(new.rowid,new.title,new.body); END")?
     let _ = tx.exec("CREATE TRIGGER notes_ad AFTER DELETE ON notes BEGIN INSERT INTO notes_fts(notes_fts,rowid,title,body) VALUES('delete',old.rowid,old.title,old.body); END")?
     let _ = tx.exec("CREATE TRIGGER notes_au AFTER UPDATE ON notes BEGIN INSERT INTO notes_fts(notes_fts,rowid,title,body) VALUES('delete',old.rowid,old.title,old.body); INSERT INTO notes_fts(rowid,title,body) VALUES(new.rowid,new.title,new.body); END")?

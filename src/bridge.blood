@@ -16,6 +16,11 @@ priv fn refresh_external(mut db: WorkspaceStore, mut st: AppState) -> bool needs
 }
 
 priv fn run_control(mut db: WorkspaceStore, mut st: AppState, command: AgentCommand, home: str, now: i64) needs { std.sys.Fs } fails { bsqlite.Error } {
+    if command.cmd == "refresh_card" {
+        let card = std.json.decode<Control>(command.payload) catch { _ => fail bsqlite.Error.Mismatch }
+        if db.get_note(card.note_id)? is .Some(note) { upsert_cache(mut st, note.clone()) }
+        return
+    }
     let c = parse_control(command.cmd, command.payload)?
     let effect: ReduceEffect = match command.cmd {
         "open_note" => {

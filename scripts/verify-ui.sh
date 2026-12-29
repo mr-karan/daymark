@@ -30,6 +30,8 @@ render() {
 }
 
 render daymark-dark --theme daymark-dark
+render daymark-help --help-ui
+render daymark-agent --agent-setup
 render daymark-light --theme daymark-light
 render catppuccin-mocha --theme catppuccin-mocha
 render nord-themes --theme nord --themes
@@ -72,6 +74,11 @@ printf '%s\n' \
   '{"jsonrpc":"2.0","method":"notifications/initialized","params":{}}' \
   '{"jsonrpc":"2.0","id":1,"method":"tools/list","params":{}}' \
   '{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"daymark_themes_list","arguments":{}}}' \
+  '{"jsonrpc":"2.0","id":3,"method":"resources/list"}' \
+  '{"jsonrpc":"2.0","id":4,"method":"resources/templates/list"}' \
+  '{"jsonrpc":"2.0","id":5,"method":"resources/read","params":{"uri":"daymark://tasks/open"}}' \
+  '{"jsonrpc":"2.0","id":6,"method":"prompts/list"}' \
+  '{"jsonrpc":"2.0","id":7,"method":"prompts/get","params":{"name":"daily_briefing"}}' \
   | "$BIN" mcp --home "$WORK/home" > "$WORK/mcp.out" 2> "$WORK/mcp.err"
 
 # plutil prints the element count for an array key path.
@@ -79,11 +86,16 @@ reply_count() {
   sed -n "${1}p" "$WORK/mcp.out" > "$WORK/reply.json"
   plutil -extract "$2" raw -o - "$WORK/reply.json"
 }
+[[ "$(reply_count 4 result.resources)" == 3 ]]
+[[ "$(reply_count 5 result.resourceTemplates)" == 1 ]]
+[[ "$(reply_count 6 result.contents)" == 1 ]]
+[[ "$(reply_count 7 result.prompts)" == 4 ]]
+[[ "$(reply_count 8 result.messages)" == 1 ]]
 tools="$(reply_count 2 result.tools)"
 themes="$(reply_count 3 result.structuredContent.themes)"
 stderr_bytes="$(wc -c < "$WORK/mcp.err" | tr -d ' ')"
-if [[ "$tools" != 20 || "$themes" != 10 || "$stderr_bytes" != 0 ]]; then
-  printf 'verify-ui FAIL: MCP smoke got %s tools, %s themes, %s stderr bytes (need 20, 10, 0)\n' "$tools" "$themes" "$stderr_bytes" >&2
+if [[ "$tools" != 25 || "$themes" != 10 || "$stderr_bytes" != 0 ]]; then
+  printf 'verify-ui FAIL: MCP smoke got %s tools, %s themes, %s stderr bytes (need 25, 10, 0)\n' "$tools" "$themes" "$stderr_bytes" >&2
   exit 1
 fi
 grep -q 'daymark_note_patch' "$WORK/mcp.out"

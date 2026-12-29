@@ -29,7 +29,17 @@ priv fn new_session(read_only: bool) -> mcp.Session fails { mcp.Error } {
         r#"{"type":"object","properties":{},"required":[],"additionalProperties":false}"#, true)?
     register_tool(mut tools, "ui_state", "Read the last published desktop state.",
         r#"{"type":"object","properties":{},"required":[],"additionalProperties":false}"#, true)?
+    register_tool(mut tools, "omnisearch", "Rank notes by phrase, -exclusions, accents, camelCase or acronym. Ranges are UTF-8 byte offsets in the snippet.",
+        r#"{"type":"object","properties":{"query":{"type":"string"},"limit":{"type":"integer","minimum":0}},"required":["query"],"additionalProperties":false}"#, true)?
+    register_tool(mut tools, "project_summary", "Get completion, task counts, tags and people for one project or all projects.",
+        r#"{"type":"object","properties":{"note_id":{"type":"string"}},"additionalProperties":false}"#, true)?
+    register_tool(mut tools, "workspace_stats", "Count notes by kind, cards, tasks, tags, people and revisions, and report the schema version.",
+        r#"{"type":"object","properties":{},"additionalProperties":false}"#, true)?
     if !read_only {
+        register_tool(mut tools, "card_update", "Set card metadata without changing Markdown. An empty color clears the tint.",
+            r#"{"type":"object","properties":{"note_id":{"type":"string"},"pinned":{"type":"boolean"},"archived":{"type":"boolean"},"color":{"type":"string","enum":["","sand","sage","sky","lavender","rose","amber"]}},"required":["note_id"],"additionalProperties":false}"#, false)?
+        register_tool(mut tools, "task_create", "Append one task to a note or today. Priority 1 is low, 3 high. Use YYYY-MM-DD and HH:MM-HH:MM. A missing section becomes a new heading.",
+            r#"{"type":"object","properties":{"note_id":{"type":"string"},"text":{"type":"string"},"priority":{"type":"integer","minimum":1,"maximum":3},"due":{"type":"string"},"every":{"type":"string","enum":["day","week","weekday","month"]},"time_range":{"type":"string"},"section":{"type":"string"}},"required":["note_id","text"],"additionalProperties":false}"#, false)?
         register_tool(mut tools, "note_write", "Save Markdown. Use expected_rev for compare-and-swap or 0 to create only.",
             r#"{"type":"object","properties":{"note_id":{"type":"string"},"kind":{"type":"string"},"title":{"type":"string"},"body":{"type":"string"},"expected_rev":{"type":"integer"}},"required":["note_id","kind","title","body"],"additionalProperties":false}"#, false)?
         register_tool(mut tools, "note_patch", "Replace a single line when it contains expect (guarded edit). Pass expected_rev for compare-and-swap.",
@@ -49,20 +59,59 @@ priv fn new_session(read_only: bool) -> mcp.Session fails { mcp.Error } {
         register_tool(mut tools, "ui_control", "Queue a desktop action. JSON payload keys: note_id, view, slug, text, path, or note_id and line_index. For screenshot, path must be a new, non-hidden .png filename up to 128 bytes inside the workspace screenshots directory. Wait defaults to 1500 ms.",
             r#"{"type":"object","properties":{"cmd":{"type":"string","enum":["open_note","switch_view","set_theme","open_palette","open_themes","open_revisions","open_capture","open_find","open_rename","close_overlays","toggle_read_mode","toggle_live_preview","jump_line","toggle_task","capture","screenshot","reload"]},"payload":{"type":"string"},"wait_ms":{"type":"integer"}},"required":["cmd"],"additionalProperties":false}"#, false)?
     }
-    let catalog = mcp.Catalog.new(tools: move tools)?
+    let catalog = mcp.Catalog.new(tools: move tools,
+        resources: .Static([
+            mcp.Resource { uri: "daymark://today", name: "Today's daily note", mime_type: .Some("application/json") },
+            mcp.Resource { uri: "daymark://tasks/open", name: "Open tasks", mime_type: .Some("application/json") },
+            mcp.Resource { uri: "daymark://projects", name: "Project summaries", mime_type: .Some("application/json") }
+        ]),
+        resource_templates: [mcp.Resource.Template {
+            uri_template: "daymark://note/{id}", name: "Note by ID", mime_type: .Some("application/json")
+        }],
+        prompts: .Static([
+            mcp.Prompt { name: "daily_briefing", description: .Some("Plan today around tasks and time blocks.") },
+            mcp.Prompt { name: "weekly_review", description: .Some("Review progress and carry work forward.") },
+            mcp.Prompt { name: "triage_inbox", description: .Some("Sort loose tasks and captures into next steps.") },
+            mcp.Prompt { name: "project_plan", description: .Some("Draft a plan for a project."),
+                arguments: [mcp.Prompt.Argument { name: "note_id", description: .Some("Project note ID"), required: .Some(false) }] }
+        ]))?
     mcp.Session.new(mcp.Session.Config.new("daymark", VERSION.clone()), move catalog)?
 }
 
-priv fn mcp_config(opts: Options) -> str needs { std.sys.Env, std.sys.Fs } {
+priv fn mcp_executable() -> str needs { std.sys.Env, std.sys.Fs } {
     let exe = if std.sys.Env.arg0_bytes() is .Some(raw) { raw.to_str() ?? "daymark" } else { "daymark" }
-    let command_path = if exe.contains("/") { std.sys.Fs.resolve(exe) ?? exe.clone() } else { exe.clone() }
+    if exe.contains("/") { return std.sys.Fs.resolve(exe) ?? exe.clone() }
+    let path = std.sys.Env.var("PATH") ?? ""
+    for dir in path.split(":") {
+        let candidate = std.path.join(if dir.is_empty() { "." } else { dir }, exe)
+        let .Ok(info) = try std.sys.Fs.stat(candidate) else { continue }
+        if info.kind is .File && (info.mode.to_u32() & 0o111) != 0 { return std.sys.Fs.resolve(candidate) ?? candidate }
+    }
+    exe.clone()
+}
+
+priv fn mcp_config(opts: Options) -> str needs { std.sys.Env, std.sys.Fs } {
+    let command_path = mcp_executable()
     let home = if opts.home.starts_with("/") { opts.home.clone() }
         else { std.path.join(std.sys.Fs.resolve(".") ?? ".", opts.home) }
-    let args: Vec<str> = ["mcp", "--home", home]
+    let args = Vec.new<str>()
+    if opts.format == "opencode" { args.push(command_path.clone()) }
+    args.push("mcp")
+    args.push("--home")
+    args.push(home)
     if opts.read_only { args.push("--read-only") }
-    let command = std.json.encode<str>(command_path)
     let params = std.json.encode<Vec<str>>(args)
-    let config = r#"{"mcpServers":{"daymark":{"command":"#
+    if opts.format == "opencode" {
+        let config = r#"{"mcp":{"servers":{"daymark":{"type":"local","command":"#
+        config.push(params)
+        config.push("}}}}")
+        return config
+    }
+    let command = std.json.encode<str>(command_path)
+    if opts.format == "codex" { return "[mcp_servers.daymark]\ncommand = $command\nargs = $params" }
+    let config = r#"{"mcpServers":{"daymark":{"#
+    if opts.format != "json" { config.push(r#""type":"stdio","#) }
+    config.push(r#""command":"#)
     config.push(command)
     config.push(r#","args":"#)
     config.push(params)
@@ -77,11 +126,16 @@ priv fn serve_mcp(mut db: WorkspaceStore, opts: Options) -> u8 needs { std.sys.F
     loop {
         let .Ok(next) = try runner.next(mut session) else { return 1u8 }
         let .Some(event) = move next else { return 0u8 }
-        if move event is .CallTool(call) {
-            let now = std.time.wall_ns() / 1000000
-            let today = from_epoch_ms(local_ms(zone, now))
-            let result = handle_tool(mut db, opts, call, today, now)
-            let _ = session.reply_tool(call.id, move result)
+        let now = std.time.wall_ns() / 1000000
+        let today = from_epoch_ms(local_ms(zone, now))
+        match move event {
+            .CallTool(call) => {
+                let result = handle_tool(mut db, opts, call, today, now)
+                let _ = session.reply_tool(call.id, move result)
+            }
+            .ReadResource(req) => reply_resource(mut session, mut db, req, format_iso(today))
+            .GetPrompt(req) => reply_prompt(mut session, req)
+            _ => {}
         }
     }
 }

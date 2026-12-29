@@ -317,7 +317,7 @@ priv fn focus_input(mut w: ui.Scene<Msg>, mut st: AppState) {
     let id = if st.overlay is .Search | .Capture | .Rename {
         ui.key("studio").child("overlay").child("panel").child("query")
     } else { editor_id() }
-    if !(st.overlay is .Revisions | .Themes) && (st.main_view == .Editor || st.overlay != .Closed) && w.focused() != id {
+    if !(st.overlay is .Revisions | .Themes | .Help(_)) && (st.main_view == .Editor || st.overlay != .Closed) && w.focused() != id {
         w.input_with(mut st, .Focus { id }, draw_app, on_msg)
     }
 }
@@ -399,6 +399,7 @@ priv fn studio(mut db: WorkspaceStore, opts: Options, today: DayDate, zone: time
     let frames = 0u64
     let focus = true
     let poll_at = 0i64
+    let heartbeat_at = 0i64
     let published = std.u64.MAX
     let published_notes = std.u64.MAX
     let save_theme = !opts.headless && !opts.theme.is_empty()
@@ -475,8 +476,9 @@ priv fn studio(mut db: WorkspaceStore, opts: Options, today: DayDate, zone: time
                     w.invalidate()
                     poll_at = now
                 }
-                if published != st.ui_rev || published_notes != st.notes_rev {
+                if published != st.ui_rev || published_notes != st.notes_rev || now >= heartbeat_at {
                     db.publish_ui_state(snapshot(st, now))?
+                    heartbeat_at = now + 30000
                     published = st.ui_rev
                     published_notes = st.notes_rev
                 }

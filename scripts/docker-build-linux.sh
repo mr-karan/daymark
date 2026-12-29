@@ -38,8 +38,10 @@ with open("replies.jsonl") as f:
 assert "result" in init
 tools = listing["result"]["tools"]
 names = {t["name"] for t in tools}
-assert len(tools) == 20 and {"daymark_note_delete", "daymark_note_patch", "daymark_note_rename", "daymark_note_outline"} <= names
-print("mcp ok: 20 tools")
+assert len(tools) == 25 and {"daymark_note_delete", "daymark_note_patch", "daymark_note_rename", "daymark_note_outline"} <= names
+assert {"daymark_omnisearch", "daymark_card_update", "daymark_project_summary", "daymark_task_create", "daymark_workspace_stats"} <= names
+assert sum(t["annotations"]["readOnlyHint"] for t in tools) == 14
+print("mcp ok: 25 tools")
 PY
 "$bin" --bench 5
 icds=(/usr/share/vulkan/icd.d/lvp_icd*.json)

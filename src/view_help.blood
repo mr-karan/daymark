@@ -1,0 +1,86 @@
+namespace daymark
+
+priv fn help_tabs(mut v: ui.View<Msg>, p: DaymarkPalette, tab: HelpTab) {
+    for next in [HelpTab.Shortcuts, .Agent] {
+        let label = if next == .Shortcuts { "Shortcuts" } else { "Agent Setup" }
+        if next == tab { chip(mut v, label, label, p.accent_soft, p.accent) }
+        else { action(mut v, p, label, label, .Help(next)) }
+    }
+}
+
+priv fn shortcut_group(mut v: ui.View<Msg>, p: DaymarkPalette, title: str, items: [(str, str)]) {
+    v.col(title, ui.Box { gap: 4.0 }) { mut v =>
+        v.text("group", title, label_style(mut v, p.accent, 14.0, ui.FACE_SEMIBOLD))
+        for (label, keys) in items {
+            v.row(label, ui.Box { h: .Fixed(27.0), align: .Center, gap: 8.0 }) { mut v =>
+                v.text_box("label", label, .Fill, .Fixed(20.0), label_style(mut v, p.text, 14.0, ui.FACE_REGULAR))
+                chip(mut v, "keys", keys, p.surface_alt, p.heading)
+            }
+        }
+    }
+}
+
+priv fn navigation_keys(mut v: ui.View<Msg>, p: DaymarkPalette, mod: str) {
+    shortcut_group(mut v, p, "Navigation", [
+        ("Today", "${mod}T"), ("Previous / next day", "${mod}[  ${mod}]"),
+        ("New note", "${mod}N"), ("Toggle sidebar", "${mod}\\"), ("Help", "${mod}/")
+    ])
+    shortcut_group(mut v, p, "Views", [
+        ("Editor", "${mod}1"), ("Open Tasks", "${mod}2"), ("Weekly Review", "${mod}3"),
+        ("People & Tags", "${mod}4"), ("Project Board", "${mod}5"), ("Cards", "${mod}6")
+    ])
+}
+
+priv fn editing_keys(mut v: ui.View<Msg>, p: DaymarkPalette, mod: str) {
+    shortcut_group(mut v, p, "Editing & Slash", [
+        ("Slash menu", "/"), ("Save", "${mod}S"), ("Read / edit", "${mod}E"),
+        ("Live preview / source", "⇧${mod}L"), ("Rename note", "F2")
+    ])
+    shortcut_group(mut v, p, "Search & Find", [
+        ("Search notes", "${mod}K"), ("Switch search scope", "Tab"),
+        ("Find in note", "${mod}F"), ("Next match", "${mod}G")
+    ])
+    shortcut_group(mut v, p, "Cards & Tasks", [
+        ("Quick Capture", "${mod}J"), ("Save new card", "Enter"), ("Cancel draft", "Esc")
+    ])
+}
+
+priv fn setup_command(mut v: ui.View<Msg>, p: DaymarkPalette, title: str, command: str) {
+    v.col(title, ui.Box { gap: 10.0 }) { mut v =>
+        v.text("title", title, label_style(mut v, p.heading, 15.0, ui.FACE_SEMIBOLD))
+        v.row("command", ui.Box {
+            align: .Center, gap: 10.0, pad: ui.Insets.all(12.0),
+            style: v.style(ui.Style { bg: .Some(p.bg), radius: 8.0 })
+        }) { mut v =>
+            v.text_box("code", command, .Fill, .Hug, label_style(mut v, p.text, 14.0, ui.FACE_MONO))
+            action(mut v, p, "copy", "Copy", .CopyCommand(command.clone()))
+        }
+    }
+}
+
+priv fn help_sheet(mut v: ui.View<Msg>, p: DaymarkPalette, tab: HelpTab) {
+    rule(mut v, p)
+    if tab == .Agent {
+        v.scroll("setup", ui.Box { h: .Fill, gap: 22.0 }) { mut v =>
+            let style = label_style(mut v, p.text_muted, 14.0, ui.FACE_REGULAR)
+            v.text_box("intro", "Connect an agent to your local workspace over MCP. Start with read-only access to search notes, inspect projects and plan your day.", .Fill, .Hug, style)
+            setup_command(mut v, p, "Print instructions to paste into your agent", "daymark mcp prompt")
+            setup_command(mut v, p, "Print a read-only configuration", "daymark mcp setup --read-only")
+            v.text_box("formats", "Add --format claude, codex, cursor or opencode for your client. Use --home DIR to select a different workspace.", .Fill, .Hug, style)
+            v.text_box("verify", "After connecting, ask your agent to list tools and call daymark_workspace_info to verify the workspace and access mode.", .Fill, .Hug, style)
+        }
+        return
+    }
+    let mod = if std.os.target_os() == 1u8 { "⌘" } else { "Ctrl+" }
+    v.scroll("shortcuts", ui.Box { h: .Fill, gap: 20.0 }) { mut v =>
+        if v.vp().w < 760.0 {
+            navigation_keys(mut v, p, mod)
+            editing_keys(mut v, p, mod)
+        } else {
+            v.row("columns", ui.Box { gap: 44.0 }) { mut v =>
+                v.col("navigation", ui.Box { w: .Fill, gap: 18.0 }) { mut v => navigation_keys(mut v, p, mod) }
+                v.col("editing", ui.Box { w: .Fill, gap: 18.0 }) { mut v => editing_keys(mut v, p, mod) }
+            }
+        }
+    }
+}
