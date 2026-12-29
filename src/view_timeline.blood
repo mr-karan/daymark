@@ -82,6 +82,9 @@ priv fn block_card(mut v: ui.View<Msg>, p: DaymarkPalette, cfg: TimelineConfig, 
     let fill = if done { p.accent_soft } else { p.time_block_bg }
     let ink = if done { p.accent } else { p.time_block }
     let times = format_time_range(TimeRange { start_min: b.start_min, end_min: b.end_min })
+    let show_time = height >= 40.0 && w >= 98.0
+    let room = height - (if show_time { 12.0 } else { 0.0 }) - (if editable { 6.0 } else { 0.0 }) - 2.0
+    let lines = std.num.max(1u64, (std.num.max(0.0, room - 3.0) / 15.0).to_u64())
     let card = v.style(ui.Style { bg: .Some(fill), radius: 6.0, clip_children: true })
     v.col_at("card", b.line_index, ui.Box { pad: ui.Insets { top: top + 8.0, left } }) { mut v =>
         v.col("body", ui.Box {
@@ -89,20 +92,20 @@ priv fn block_card(mut v: ui.View<Msg>, p: DaymarkPalette, cfg: TimelineConfig, 
             style: card, pad: ui.Insets.xy(5.0, 0.0)
         }) { mut v =>
             if editable { v.on_drag { ev => block_drag(ev, cfg, b, false) } }
-            v.row("title", ui.Box { h: if height >= 56.0 { .Hug } else { .Fill }, pad: ui.Insets { top: if height >= 56.0 { 6.0 } else { 0.0 } }, align: .Center, gap: 4.0 }) { mut v =>
+            v.row("title", ui.Box { h: .Fill, pad: ui.Insets { top: if room >= 18.0 { 3.0 } else { 0.0 } }, align: .Start, gap: 4.0 }) { mut v =>
                 if w > 38.0 {
                     v.text("check", if done { "✓" } else { "○" }, label_style(mut v, ink, 14.0, ui.FACE_MEDIUM))
                     if editable { v.on_click(.Toggle(b.line_index)) }
                 }
-                let h: ui.Sizing = if height > 56.0 { .Hug } else { .Fixed(16.0) }
-                let style = label_style(mut v, ink, 12.0, ui.FACE_MEDIUM)
+                let h: ui.Sizing = .Fixed(lines.to_f32() * 15.0)
+                let font = ui.Font { line_height: 15.0, trim_line_height: false, ..ui.Font.sized(12.0, ui.FACE_MEDIUM) }
+                let style = v.style(ui.Style { font, color: .Some(ink) })
                 if b.title.is_empty() { v.text_box("title", times, .Fill, h, style) }
                 else { v.text_box("title", b.title, .Fill, h, style) }
             }
-            if height >= 36.0 && w >= 98.0 {
+            if show_time {
                 v.text_box("time", times, .Fill, .Fixed(12.0), label_style(mut v, ink, 10.0, ui.FACE_MONO))
             }
-            if height >= 56.0 { v.space() }
             if !editable { return }
             v.row("resize", ui.Box { h: .Fixed(6.0), align: .Center, justify: .Center }) { mut v =>
                 v.on_drag { ev => block_drag(ev, cfg, b, true) }
@@ -204,7 +207,7 @@ priv fn draw_rail(st: AppState, mut v: ui.View<Msg>, p: DaymarkPalette) {
                 rail_tab_chip(mut v, p, "Outline", .Outline, st.rail_tab == .Outline)
                 v.space()
                 if !show_outline && st.editor_mode == .Edit {
-                    v.text("hint", "Drag to schedule", label_style(mut v, p.text_subtle, 11.0, ui.FACE_MEDIUM))
+                    v.text("hint", "Drag slot to add block", label_style(mut v, p.text_subtle, 11.0, ui.FACE_MEDIUM))
                 }
             } else {
                 v.text("title", "Outline", label_style(mut v, p.heading, 16.0, ui.FACE_SEMIBOLD))

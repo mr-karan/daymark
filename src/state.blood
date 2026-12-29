@@ -28,6 +28,10 @@ pub enum Msg {
     Month(bool)
     Open(str)
     NewNote
+    AskDelete
+    ConfirmDelete
+    ReaderScroll(f32, bool)
+    PanelClick
     Input(str)
     Copy
     Cut
@@ -107,6 +111,7 @@ pub enum ReduceEffect {
     Capture(str)
     OpenNote(str)
     CreateNewNote
+    DeleteNote(str, i64)
     RenameNote(str)
     LoadRevisions
     ExportMd
@@ -127,6 +132,8 @@ pub struct AppState {
     pub live_preview: bool = true
     pub editor_selecting: bool = false
     pub editor_scroll_y: f32 = 0.0
+    pub confirm_delete: bool = false
+    pub reader_scroll_delta: f32 = 0.0
     pub reader_scroll_line: Option<u64> = .None
     pub pending_jump_line: Option<u64> = .None
     pub viewport_x: f32 = 0.0
@@ -182,6 +189,7 @@ pub struct AppState {
     pub can_restore: bool = false
     pub rev_diff_text: str = ""
     pub themes: Vec<LoadedTheme> = builtin_catalog()
+    pub theme_choice: u64 = 0
     pub theme_idx: u64 = 0
     pub sidebar_open: bool = true
     pub sidebar_w: f32 = 220.0

@@ -129,8 +129,8 @@ test "demo seeds an empty workspace once and preserves edits" {
         defer WorkspaceStore.close(move s)
         s.seed_demo_workspace("2026-12-28", "2026-12-27", "2026-12-29", 50)?
         let notes = s.list_notes(.None)?
-        assert notes.len() == 5 && notes[0].id == "daily/2026-12-28"
-        assert notes[0].open_tasks > 0 && notes[0].done_tasks > 0
+        assert notes.len() == 5 && notes[0].id == "daily/2026-12-29" && notes[1].id == "daily/2026-12-28"
+        assert notes[1].open_tasks > 0 && notes[1].done_tasks > 0
         assert s.list_notes(.Some("daily"))?.len() == 3
         let _ = s.save_note("daily/2026-12-28", "daily", "Today", "My own plan", 60)?
         s.seed_demo_workspace("2026-12-29", "2026-12-28", "2026-12-30", 90)?
@@ -397,5 +397,39 @@ test "v3 upgrade keeps Markdown, history and FTS and adds durable card metadata 
         db.toggle_pin("Stream")?
         db.toggle_archive("Stream")?
         assert db.get_note("Stream")? is .Some(clear) && !clear.pinned && !clear.archived
+    }
+}
+
+test "assets survive Markdown round trips without following symlinks or replacing other images" {
+    provide { std.sys.SystemFs, std.sys.SystemEnv } {
+        let tmp = std.r#test.TempDir.with_prefix("daymark-assets")?
+        defer std.r#test.TempDir.close_quiet(move tmp)
+        let d = tmp.path()
+        let db = WorkspaceStore.open("$d/daymark.sqlite")?
+        defer WorkspaceStore.close(move db)
+        std.sys.Fs.make_dir_all("$d/md/assets/maps")?
+        std.sys.write_text("$d/md/assets/maps/a.png", "png")?
+        std.sys.write_text("$d/md/Map.md", "Here is ![Map](maps/a.png) and ![[assets/maps/a.png]].")?
+        assert db.import_markdown_dir("$d/md", 1)? == 1
+        assert db.export_markdown_dir("$d/out")? == 1
+        assert std.sys.Fs.read_text("$d/out/assets/maps/a.png")? == "png"
+        std.sys.write_text("$d/md/assets/maps/a.png", "other")?
+        assert (try db.import_markdown_dir("$d/md", 2)) is .Err(.Usage)
+        assert std.sys.Fs.read_text("$d/assets/maps/a.png")? == "png"
+        std.sys.Fs.symlink("$d/out", "$d/md/assets/escape")?
+        std.sys.write_text("$d/md/Map.md", "![[escape/private.png]]")?
+        assert (try db.import_markdown_dir("$d/md", 3)) is .Err(.Usage)
+        std.sys.write_text("$d/md/Map.md", "![[../secret.png]]")?
+        assert (try db.import_markdown_dir("$d/md", 4)) is .Err(.Usage)
+    }
+}
+
+test "IDs and screenshot names reject invisible characters and ambiguous segments" {
+    for bad in [" x.png", "file\u{7f}.png", "map\u{202e}.png", "x\u{2066}.png"] {
+        assert !screenshot_name(bad)
+        assert (try validate_note_id("notes/$bad")) is .Err(.Usage)
+    }
+    for id in ["notes /a", "notes/a.", "notes./a", "a/ b"] {
+        assert (try validate_note_id(id)) is .Err(.Usage)
     }
 }

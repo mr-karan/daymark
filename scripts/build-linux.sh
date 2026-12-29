@@ -40,6 +40,8 @@ Exec=/opt/daymark/bin/daymark
 Icon=/opt/daymark/share/icons/daymark.png
 Terminal=false
 Categories=Office;Calendar;
+StartupWMClass=daymark
+Keywords=markdown;notes;planner;tasks;
 DESKTOP
 mkdir -p "$stage/usr/bin" "$stage/usr/share/applications"
 ln -s /opt/daymark/bin/daymark "$stage/usr/bin/daymark"
@@ -51,7 +53,8 @@ cat > "$stage/DEBIAN/control" <<CONTROL
 Package: daymark
 Version: $version
 Architecture: $ARCH
-Maintainer: Daymark
+Maintainer: Daymark <dev@daymark.app>
+Installed-Size: $(du -sk "$stage" | cut -f1)
 Section: utils
 Priority: optional
 Depends: libc6 (>= 2.38), libgcc-s1, libwayland-client0, libxkbcommon0, libxcb1, libxcb-randr0, libfreetype6, libharfbuzz0b, libfontconfig1, libdbus-1-3, libvulkan1, fonts-dejavu-core

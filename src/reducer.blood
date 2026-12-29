@@ -78,11 +78,9 @@ pub fn sync_derived(mut st: AppState) {
 
 priv fn sync_timeline(mut st: AppState) {
     st.placed_blocks = place_blocks(st.summary.time_blocks.view_of(), st.timeline_cfg)
-    if st.editor_mode == .Read {
-        for i in 0..st.placed_blocks.len() {
-            let line = st.placed_blocks[i].block.line_index
-            st.placed_blocks[i].block.title = read_caption(st.editor.lines[line], st.parsed_lines[line])
-        }
+    for i in 0..st.placed_blocks.len() {
+        let line = st.placed_blocks[i].block.line_index
+        st.placed_blocks[i].block.title = read_caption(st.editor.lines[line], st.parsed_lines[line])
     }
 }
 
@@ -252,13 +250,15 @@ priv fn navigate_link(mut st: AppState, raw: str) -> ReduceEffect {
 }
 
 pub fn reduce(mut st: AppState, move msg: Msg) -> ReduceEffect {
+    let confirmed = st.confirm_delete
+    st.confirm_delete = false
     if st.overlay is .Help(_) && !(msg is .Dismiss | .Help(_) | .CopyCommand(_) | .Quit) { return .None }
     if st.editor_mode == .Read {
         if msg is .Input(_) | .Copy | .Cut | .Paste | .Cursor(_, _) | .EditorDown(_, _) |
             .SelectWord(_) | .SelectLine(_) | .EditorDrag(_) | .EditorUp | .Toggle(_) |
             .Drag(_) | .FinishDrag(_) | .Drop | .Restore | .AcceptLink(_) | .AcceptSlash(_) | .InsertLink |
             .WordMove(_, _) | .WordDelete(_) | .DocEdge(_, _) | .PageMove(_, _) { return .None }
-        if msg is .Edit(_, _) && st.overlay != .Search { return .None }
+        if msg is .Edit(_, _) && !(st.overlay is .Search | .Themes | .Revisions) { return .None }
     }
     if st.slash.is_some() && !(msg is .Input(_) | .Edit(_, _) | .AcceptSlash(_) | .Dismiss | .Save | .EditorUp) {
         st.slash = .None
@@ -297,6 +297,14 @@ pub fn reduce(mut st: AppState, move msg: Msg) -> ReduceEffect {
             if !title.is_empty() { return .CreateCard(title) }
         }
         .NewNote => return .CreateNewNote
+        .PanelClick => {}
+        .AskDelete => if st.editor_mode == .Edit && st.active_rev > 0 && !st.dirty_since_save { st.confirm_delete = true }
+        .ConfirmDelete => if confirmed && st.editor_mode == .Edit && !st.dirty_since_save {
+            return .DeleteNote(st.active_note_id.clone(), st.active_rev)
+        }
+        .ReaderScroll(delta, page) => {
+            st.reader_scroll_delta += delta * if page { std.num.max(32.0, st.viewport_h - 32.0) } else { 32.0 }
+        }
         .Copy => if st.overlay == .Closed && st.editor.has_selection() { return .CopyClipboard(st.editor.selected_text()) }
         .Cut => if st.overlay == .Closed && st.editor.has_selection() {
             effect = .CopyClipboard(st.editor.selected_text())
@@ -313,6 +321,13 @@ pub fn reduce(mut st: AppState, move msg: Msg) -> ReduceEffect {
                 if key == .Up && st.palette_selected > 0 { st.palette_selected -= 1 }
                 if key == .Down && st.palette_selected + 1 < st.palette_results.len() { st.palette_selected += 1 }
                 if key == .Enter { return choose_note(mut st, st.palette_selected) }
+            } else if st.overlay == .Themes {
+                if key == .Up && st.theme_choice > 0 { st.theme_choice -= 1 }
+                if key == .Down && st.theme_choice + 1 < st.themes.len() { st.theme_choice += 1 }
+                if key == .Enter { st.theme_idx = st.theme_choice; st.overlay = .Closed }
+            } else if st.overlay == .Revisions {
+                if key == .Up && st.selected_rev_idx > 0 { select_revision(mut st, st.selected_rev_idx - 1) }
+                if key == .Down { select_revision(mut st, st.selected_rev_idx + 1) }
             } else if st.slash is .Some(menu) && key is .Up | .Down | .Enter | .Escape {
                 let idx = menu.selected
                 let count = menu.items.len()
@@ -390,7 +405,7 @@ pub fn reduce(mut st: AppState, move msg: Msg) -> ReduceEffect {
         .Query(q) => filter_notes(mut st, q)
         .Choose(i) => return choose_note(mut st, i)
         .OpenFind => { st.find_open = true; refresh_find(mut st) }
-        .FindQuery(q) => { st.find_query = move q; st.find_idx = 0; refresh_find(mut st) }
+        .FindQuery(q) => { st.find_query = move q; st.find_idx = 0; refresh_find(mut st); step_find(mut st, 0) }
         .FindStep(delta) => step_find(mut st, delta)
         .CloseFind => { st.find_open = false; st.find_matches.clear(); st.find_idx = 0 }
         .OpenRename => { st.rename_text = st.active_note_id.clone(); st.overlay = .Rename }
@@ -444,7 +459,7 @@ pub fn reduce(mut st: AppState, move msg: Msg) -> ReduceEffect {
         .BoardDue(f) => st.board_filter.due = f
         .Person(name) => st.person = move name
         .Task(id, line, edit) => return .Task(move id, line, move edit)
-        .Themes => st.overlay = .Themes
+        .Themes => { st.theme_choice = st.theme_idx; st.overlay = .Themes }
         .Capture => { st.capture_text = ""; st.overlay = .Capture }
         .CaptureText(text) => st.capture_text = move text
         .SubmitCapture => { let text = st.capture_text.trim(); if !text.is_empty() { return .Capture(text) } }

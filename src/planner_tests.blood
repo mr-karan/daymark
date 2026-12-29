@@ -16,7 +16,7 @@ test "planner edits persist, move exactly one duplicate and forward once across 
         let effect = reduce(mut st, .Task("p", 2, .Move(1)))
         let _ = handle_effect(mut db, mut st, move effect, "", 3)?
         assert db.get_note("p")? is .Some(p) && p.body == "## Planning\n$task\n\n## Active\n$task\nNotes\n"
-        assert st.notes[0].id == "p" && st.plans[0].tasks[1].column == .Some(1)
+        assert st.notes[1].id == "p" && st.plans[1].tasks[1].column == .Some(1)
         let _ = handle_effect(mut db, mut st, .Task("p", 4, .Toggle), "", 4)?
         assert db.get_note("p")? is .Some(p) && p.body.contains("  * [x] Café")
         let _ = reduce(mut st, .View(.Review))

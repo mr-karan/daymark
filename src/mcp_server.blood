@@ -10,7 +10,7 @@ priv fn new_session(read_only: bool) -> mcp.Session fails { mcp.Error } {
     register_tool(mut tools, "workspace_info", "Describe this workspace and local date.",
         r#"{"type":"object","properties":{},"required":[],"additionalProperties":false}"#, true)?
     register_tool(mut tools, "notes_list", "List notes, optionally filtering by kind.",
-        r#"{"type":"object","properties":{"kind":{"type":"string"}},"required":[],"additionalProperties":false}"#, true)?
+        r#"{"type":"object","properties":{"kind":{"type":"string","enum":["daily","note","project"]}},"required":[],"additionalProperties":false}"#, true)?
     register_tool(mut tools, "note_read", "Read Markdown, task counts, links, time blocks and revision.",
         r#"{"type":"object","properties":{"note_id":{"type":"string"}},"required":["note_id"],"additionalProperties":false}"#, true)?
     register_tool(mut tools, "note_outline", "List ATX headings with level, text and zero-based line index.",
@@ -41,8 +41,8 @@ priv fn new_session(read_only: bool) -> mcp.Session fails { mcp.Error } {
         register_tool(mut tools, "task_create", "Append one task to a note or today. Priority 1 is low, 3 high. Use YYYY-MM-DD and HH:MM-HH:MM. A missing section becomes a new heading.",
             r#"{"type":"object","properties":{"note_id":{"type":"string"},"text":{"type":"string"},"priority":{"type":"integer","minimum":1,"maximum":3},"due":{"type":"string"},"every":{"type":"string","enum":["day","week","weekday","month"]},"time_range":{"type":"string"},"section":{"type":"string"}},"required":["note_id","text"],"additionalProperties":false}"#, false)?
         register_tool(mut tools, "note_write", "Save Markdown. Use expected_rev for compare-and-swap or 0 to create only.",
-            r#"{"type":"object","properties":{"note_id":{"type":"string"},"kind":{"type":"string"},"title":{"type":"string"},"body":{"type":"string"},"expected_rev":{"type":"integer"}},"required":["note_id","kind","title","body"],"additionalProperties":false}"#, false)?
-        register_tool(mut tools, "note_patch", "Replace a single line when it contains expect (guarded edit). Pass expected_rev for compare-and-swap.",
+            r#"{"type":"object","properties":{"note_id":{"type":"string"},"kind":{"type":"string","enum":["daily","note","project"]},"title":{"type":"string"},"body":{"type":"string"},"expected_rev":{"type":"integer"}},"required":["note_id","kind","title","body"],"additionalProperties":false}"#, false)?
+        register_tool(mut tools, "note_patch", "Replace a single line when it matches nonempty expect exactly after trimming surrounding whitespace. Pass expected_rev for compare-and-swap.",
             r#"{"type":"object","properties":{"note_id":{"type":"string"},"line_index":{"type":"integer"},"expect":{"type":"string"},"replacement":{"type":"string"},"expected_rev":{"type":"integer"}},"required":["note_id","line_index","expect","replacement"],"additionalProperties":false}"#, false)?
         register_tool(mut tools, "note_rename", "Rename or move a note, preserving revisions and rewriting inbound [[wikilinks]].",
             r#"{"type":"object","properties":{"note_id":{"type":"string"},"new_note_id":{"type":"string"},"new_title":{"type":"string"},"expected_rev":{"type":"integer"}},"required":["note_id","new_note_id"],"additionalProperties":false}"#, false)?

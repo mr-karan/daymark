@@ -51,6 +51,7 @@ priv struct Options {
 
 priv fn parse_options(args: [str]) -> Option<Options> {
     let opts = Options {}
+    let studio_flag = false
     let i = 0u64
     while i < args.len {
         let flag = args[i]
@@ -61,7 +62,7 @@ priv fn parse_options(args: [str]) -> Option<Options> {
             continue
         }
         if flag == "--home" {
-            if i == args.len || args[i].is_empty() || args[i].starts_with("--") { return .None }
+            if i == args.len || args[i].is_empty() || args[i].starts_with("-") { return .None }
             opts.home = args[i].clone()
             i += 1
             continue
@@ -103,6 +104,7 @@ priv fn parse_options(args: [str]) -> Option<Options> {
             i += 1
             continue
         }
+        if !(flag is "--version" | "-v" | "--bench" | "--export-md" | "--import-md" | "--backup") { studio_flag = true }
         if flag == "--read" { opts.read_mode = true; continue }
         if flag == "--live" { opts.live_override = .Some(true); continue }
         if flag == "--source" { opts.live_override = .Some(false); continue }
@@ -118,7 +120,7 @@ priv fn parse_options(args: [str]) -> Option<Options> {
         if overlay != .Closed {
             if opts.overlay != .Closed { return .None }
             opts.overlay = overlay
-            if overlay == .Search && i < args.len && !args[i].starts_with("--") {
+            if overlay == .Search && i < args.len && !args[i].starts_with("-") {
                 opts.palette_init = args[i].clone()
                 i += 1
             }
@@ -127,7 +129,7 @@ priv fn parse_options(args: [str]) -> Option<Options> {
         if flag == "--version" || flag == "-v" { opts.command = .Version; continue }
         if flag == "--bench" {
             let n = 7u64
-            if i < args.len && !args[i].starts_with("--") {
+            if i < args.len && !args[i].starts_with("-") {
                 n = std.num.parse_u64(args[i]) ?? 0
                 i += 1
             }
@@ -135,7 +137,7 @@ priv fn parse_options(args: [str]) -> Option<Options> {
             opts.command = .Bench(n)
             continue
         }
-        if i == args.len || args[i].is_empty() || args[i].starts_with("--") { return .None }
+        if i == args.len || args[i].is_empty() || args[i].starts_with("-") { return .None }
         let value = args[i]
         i += 1
         if flag == "--view" {
@@ -154,7 +156,7 @@ priv fn parse_options(args: [str]) -> Option<Options> {
         else if flag == "--backup" { opts.command = .Backup(value.clone()) }
         else { return .None }
     }
-    if opts.read_mode && !(opts.command is .Studio) { return .None }
+    if studio_flag && !(opts.command is .Studio) { return .None }
     if opts.read_only && !(opts.command is .Mcp | .Setup) { return .None }
     .Some(opts)
 }
@@ -173,10 +175,22 @@ priv fn local_ms(zone: time.TimeZone, now: i64) -> i64 {
 priv fn workspace(opts: Options) -> u8 needs { std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Stdio, ui.WindowHost } fails { bsqlite.Error } {
     let home = opts.home
     let db_path = "$home/daymark.sqlite"
-    let inspect = opts.command is .Doctor | .Stats
+    let (cmd, payload) = if opts.command is .Ctl { parse_ctl(opts.control.view_of())? } else { ("", "") }
+    let state = opts.command is .Ctl && opts.control[0] == "state"
+    if opts.command is .Ctl && !state {
+        let _ = parse_control(cmd, payload) catch {
+            e => {
+                if cmd != "screenshot" { fail e }
+                std.sys.Stdio.eprintln(SCREENSHOT_ERROR)
+                return 1u8
+            }
+        }
+    }
+    let inspect = opts.command is .Doctor | .Stats || state
     if inspect || opts.read_only {
         let exists = std.sys.Fs.exists(db_path) catch { _ => fail bsqlite.Error.Io }
         if !exists {
+            if state { print_line(r#"{"status":"offline"}"#); return 0u8 }
             if inspect {
                 std.sys.Stdio.eprintln("No Daymark workspace at $home")
                 return 1u8
@@ -229,9 +243,9 @@ priv fn workspace(opts: Options) -> u8 needs { std.sys.Clock, std.sys.Env, std.s
         .Backup(path) => { db.backup_copy(path)?; print_line("Backed up to $path") }
         .Mcp => return serve_mcp(mut db, opts)
         .Ctl => {
-            let result = ctl(mut db, home, opts.control.view_of())?
+            let result = if state { state_json(mut db)? } else { queue_control(mut db, home, cmd, payload, 1500)? }
+            if result.contains("\"status\":\"error\"") { std.sys.Stdio.eprintln(result); return 1u8 }
             print_line(result)
-            if result.contains("\"status\":\"error\"") { return 1u8 }
         }
         .Studio => return studio(mut db, opts, today, zone)?
         _ => fail bsqlite.Error.Usage
@@ -240,7 +254,7 @@ priv fn workspace(opts: Options) -> u8 needs { std.sys.Clock, std.sys.Env, std.s
 }
 
 priv fn default_home(home: str, xdg: str) -> str {
-    if std.os.target_os() == 0u8 && !xdg.is_empty() { return "$xdg/daymark" }
+    if std.os.target_os() == 0u8 && xdg.starts_with("/") { return "$xdg/daymark" }
     if home.is_empty() { return "" }
     if std.os.target_os() == 1u8 { "$home/Library/Application Support/Daymark" }
     else { "$home/.local/share/daymark" }
@@ -264,6 +278,6 @@ pub fn run_main() -> u8 needs { std.sys.Stdio, std.sys.Env, std.sys.Clock, std.s
     }
     if opts.command is .Setup { print_line(mcp_config(opts)); return 0u8 }
     try { workspace(opts)? } catch {
-        e => { if !(opts.command is .Mcp) { std.sys.Stdio.eprintln("Daymark workspace error: $e") }; 1u8 }
+        e => { std.sys.Stdio.eprintln("Daymark: $e"); 1u8 }
     }
 }

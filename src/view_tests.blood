@@ -182,6 +182,8 @@ test "reader renders rich Markdown, wraps long text and routes links without edi
     w.input_with(mut st, .Down { x: task.x + 5.0, y: task.y + 6.0 }, draw_app, on_msg)
     w.input_with(mut st, .Up { x: task.x + 5.0, y: task.y + 6.0 }, draw_app, on_msg)
     assert st.summary.done_tasks == 1 && !st.dirty_since_save
+    assert st.pending.len() == 1 && st.pending[0] is .Task(_, 4, .Toggle)
+    st.pending.clear()
     let links = page.index(3).child("line").child("body").index(0).child("run")
     for at in [0u64, 20u64] {
         let .Some(r) = w.rect_of(links.index(at)) else { assert false; return }
@@ -251,14 +253,59 @@ test "editor supports word/line click selection, sidebar resize, find bar, and w
 }
 
 test "reader draws GFM tables, highlights, strikethrough, and image placeholders with zero warm allocs" {
-    let body = "# Table\n| Col A | Col B |\n|---|---|\n| ==hi== | ~~bye~~ |\n![Trail](missing.png)\n"
+    let body = "# Table\n| Col A | Col B |\n|---|---|\n| **hi** | *bye* `code` |\n![Trail](missing.png)\n"
     let st = AppState.new(DayDate { year: 2026, month: 12, day: 28 }, body)
     let _ = reduce(mut st, .SetEditorMode(.Read))
     let sh = ui.Window.headless(.Dark)
     let w = ui.Scene.open<Msg>(640, 1280.0, 820.0)
     let _ = w.step_with(st, mut sh, ui.OutlineText { advance: 8.5 }, draw_app)
     let visible = std.bytes.to_str(w.slab.v.decl.bytes.view_of()) ?? ""
-    assert visible.contains("Col A") && visible.contains("Col B") && visible.contains("Image: Trail")
+    assert !visible.contains("**hi**") && !visible.contains("*bye*") && !visible.contains("`code`")
+    assert visible.contains("Col A") && visible.contains("Col B") && visible.contains("Missing image: missing.png")
     let frame = bench_scene(st)
     assert frame.errors == 0 && frame.allocs == 0
+}
+
+test "reader follows find after first layout and scrolls with the keyboard" {
+    let body = ""
+    for i in 0..60 { body.push("Paragraph $i\n") }
+    body.push("A **hidden** landmark\n")
+    let st = AppState.new(DayDate { year: 2026, month: 12, day: 28 }, body)
+    let _ = reduce(mut st, .SetEditorMode(.Read))
+    let _ = reduce(mut st, .OpenFind)
+    let _ = reduce(mut st, .FindQuery("hidden"))
+    let sh = ui.Window.headless(.Dark)
+    let w = ui.Scene.open<Msg>(640, 1280.0, 820.0)
+    let text = ui.OutlineText { advance: 8.5 }
+    sync_viewport(mut w, mut st)
+    let _ = w.step_with(st, mut sh, text, draw_app)
+    sync_viewport(mut w, mut st)
+    let _ = w.step_with(st, mut sh, text, draw_app)
+    let page = ui.key("studio").child("panes").child("center").child("read_page")
+    let bottom = w.scroll_of(page)
+    assert bottom > 500.0
+    assert w.rect_of(page.index(60)) is .Some(r) && r.y < 760.0
+    w.input_with(mut st, .Key { key: .PageUp }, draw_app, on_msg)
+    sync_viewport(mut w, mut st)
+    assert w.scroll_of(page) < bottom - 200.0
+}
+
+test "theme arrows preview the choice, Enter commits and the modal scrim dismisses" {
+    let st = sample_state()
+    let sh = ui.Window.headless(.Dark)
+    let w = ui.Scene.open<Msg>(640, 1280.0, 820.0)
+    let text = ui.OutlineText { advance: 8.5 }
+    let _ = reduce(mut st, .Themes)
+    let _ = w.step_with(st, mut sh, text, draw_app)
+    w.input_with(mut st, .Key { key: .Down }, draw_app, on_msg)
+    assert st.theme_choice == 1 && st.theme_idx == 0
+    let _ = w.step_with(st, mut sh, text, draw_app)
+    w.input_with(mut st, .Key { key: .Enter }, draw_app, on_msg)
+    assert st.theme_idx == 1 && st.overlay == .Closed
+    let _ = reduce(mut st, .Capture)
+    w.invalidate()
+    let _ = w.step_with(st, mut sh, text, draw_app)
+    w.input_with(mut st, .Down { x: 12.0, y: 12.0 }, draw_app, on_msg)
+    w.input_with(mut st, .Up { x: 12.0, y: 12.0 }, draw_app, on_msg)
+    assert st.overlay == .Closed
 }
