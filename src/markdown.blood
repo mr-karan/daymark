@@ -257,7 +257,7 @@ priv fn add_summary_line(mut b: SummaryBuilder, p: ParsedLine, line_index: u64, 
             }
         }
     }
-    let future_repeat = p.task == .Some(.Open) && p.recurrence.is_some() &&
+    let future_repeat = p.recurrence.is_some() &&
         !p.date_refs.is_empty() && p.date_refs[0] > note_iso
     if p.time_range is .Some(r) && !future_repeat {
         b.summary.time_blocks.push(TimeBlock {

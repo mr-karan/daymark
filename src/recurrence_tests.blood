@@ -90,6 +90,8 @@ test "completing a standup keeps one block on the daily timeline" {
     assert st.editor.lines[1] == "- [ ] 09:00-10:00 Standup every:weekday due:2026-12-29"
     assert st.summary.open_tasks == 1 && st.summary.done_tasks == 1
     assert st.placed_blocks.len() == 1 && st.placed_blocks[0].block.status == .Done
+    let _ = reduce(mut st, .Toggle(1))
+    assert st.placed_blocks.len() == 1
 }
 
 test "past daily notes place recurring blocks relative to the note date" {

@@ -115,7 +115,7 @@ priv fn plan_doc(doc: SearchDoc, today: str) -> PlanDoc {
                 if lane.is_none() || lane == .Some(DONE_COLUMN) { lane = .Some(0) }
                 plan.project.open += 1
                 if overdue { plan.project.overdue += 1 }
-                if bucket == .Today { plan.project.today += 1 }
+                if mark == .Open && bucket == .Today { plan.project.today += 1 }
             }
         }
         let time = if p.time_range is .Some(r) { format_time_range(r) } else { "" }
