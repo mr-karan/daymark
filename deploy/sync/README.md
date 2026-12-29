@@ -2,7 +2,7 @@
 
 Run one server per workspace. Anyone with the bearer token can read the entire change history and change or delete notes. Keep backups of both the local workspace and the server volume. Deletions leave tombstones and earlier bodies in the server log.
 
-The desktop app and its MCP server stay offline. Only the separate `daymark-sync` command connects to the network. Blood 0.0.25 marks its TLS stack as unaudited. Both ends of this command use HTTP. Keep plaintext on loopback, a private container network, or a Tailscale tunnel.
+The desktop app and its MCP server stay offline. Only the separate `daymark-sync` command connects to the network. Blood 0.0.26 marks its TLS stack as unaudited. Both ends of this command use HTTP. Keep plaintext on loopback, a private container network, or a Tailscale tunnel.
 
 ## Build the command
 
@@ -65,7 +65,7 @@ Use the same remote URL for each run on a device. The local database binds its s
 An older server backup can leave clients ahead of the server. Notes deleted since the backup may reappear.
 
 1. Pause sync and close Daymark on every device. Back up each entire client home, including any SQLite WAL files.
-2. Stop the server, restore the backup for this workspace, and restart the server.
+2. Stop the server. Delete any stale `sync.sqlite-wal` and `sync.sqlite-shm` files in the server data directory. Restore the backup for this workspace, then restart the server.
 3. On each client, set `home` and `remote` as above. Clear the saved cursor and the last synced copies of your notes. Then sync again.
 
    ```sh

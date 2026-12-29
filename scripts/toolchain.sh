@@ -1,6 +1,6 @@
 # Sourced by the installer, bootstrap and compiler wrappers.
-BLOOD_VER=0.0.25
-BLOOD_PKG_COMMIT=427981f4d5a53da52eaa1f70b75170bd23c2de46
+BLOOD_VER=0.0.26
+BLOOD_PKG_COMMIT=5e39bf1df33b6f948a10ad29dc8060682bf0233d
 WGPU_VER=v29.0.1.1
 TC_ROOT="${DAYMARK_TOOLCHAIN_DIR:-$ROOT/.toolchain}"
 [[ $TC_ROOT == /* ]] || TC_ROOT="$PWD/$TC_ROOT"
@@ -8,20 +8,20 @@ case "$(uname -s)/$(uname -m)" in
   Darwin/arm64)
     PLATFORM=macos-arm64
     TC_SUFFIX=""
-    EXPECTED_SHA256=d480f13c805a11a829297fd5dcc9cb0cef71fbcbbacae87725dd3edaabdbe566
+    EXPECTED_SHA256=d057a989731a975d68da322a5cee546b72dff5a0553ae9a7df0bf3cdbe2bf028
     ;;
   Linux/x86_64)
     PLATFORM=linux-x86_64
     ARCH=amd64
     WGPU_ARCH=x86_64
-    EXPECTED_SHA256=0c5e90877eda2a174500dbe02f37b35b0c5e771a7e60919b3eb42cb517fd7e84
+    EXPECTED_SHA256=48d8559540831112ae35d5699db990eec5176566eee8e3ac29505fd34e62c1e6
     WGPU_SHA=95a4d90c071005a98d03eab348beaa6b07e16eb00d1dcdb9f8348f75eb97ec5a
     ;;
   Linux/aarch64|Linux/arm64)
     PLATFORM=linux-arm64
     ARCH=arm64
     WGPU_ARCH=aarch64
-    EXPECTED_SHA256=68a0dd09f4386ee8a39c4120857e015fc94afa1830ca98341bb7a0fb294b2249
+    EXPECTED_SHA256=5dfb7513c951b806aa32caf6c2bfedefd07e509571634624f5f27062ad219870
     WGPU_SHA=015fcdf1dbae82e614a783cc38017e5399ae0927a889fe9b69c9b664bc61b47a
     ;;
   *) echo "Unsupported platform: $(uname -s)/$(uname -m)" >&2; exit 1 ;;
