@@ -114,3 +114,14 @@ test "read mode allows search and browsing references and ignores toggles outsid
     let _ = reduce(mut st, .ToggleReadMode)
     assert st.editor_mode == .Read
 }
+
+test "editor completion and the next recurrence undo as one edit" {
+    let original = "- [ ] Check ferry !! @2026-12-31 every:week\nNotes"
+    let st = AppState.new(DayDate { year: 2026, month: 12, day: 31 }, original)
+    st.editor.set_cursor(Pos { line: 1, col: 2 }, false)
+    let _ = reduce(mut st, .Toggle(0))
+    assert st.editor.to_text() == "- [x] Check ferry !! @2026-12-31 every:week\n- [ ] Check ferry !! @2027-01-07 every:week\nNotes"
+    assert st.editor.cursor.line == 2 && st.summary.open_tasks == 1 && st.summary.done_tasks == 1
+    let _ = reduce(mut st, .Edit(.Char { ch: 122 }, false))
+    assert st.editor.to_text() == original && st.editor.cursor.line == 1 && st.summary.done_tasks == 0
+}

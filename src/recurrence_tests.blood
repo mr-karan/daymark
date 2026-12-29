@@ -1,0 +1,110 @@
+namespace daymark
+
+test "only standalone priority markers are removed from task captions" {
+    assert parse_line("- [ ] ! Low").priority == .Low
+    assert parse_line("- [ ] Medium !!").priority == .Med
+    let high = parse_line("- [ ] Send !!! proof!")
+    assert high.priority == .High && high.title == "Send proof!"
+    for title in ["Done!", "Done!!!", "Ready?!", "!!!!", "!wow", "Do `!!!`", "[[Keep ! here]]"] {
+        let p = parse_line("- [ ] $title")
+        assert p.priority == .None && p.title == title
+    }
+}
+
+test "due tokens validate dates and distinguish mentions, links and code" {
+    let p = parse_line("- [ ] @maya Check @2024-02-29 due:2025-01-01 every:weekday")
+    assert p.date_refs.len() == 2 && p.date_refs[0] == "2024-02-29" && p.date_refs[1] == "2025-01-01"
+    assert p.mentions.len() == 1 && p.mentions[0] == "maya"
+    assert p.title == "@maya Check" && p.recurrence == .Some(.Weekday)
+    for s in ["due:2023-02-29", "@2026-04-31", "due:2026-13-01", "due:2026-1-03", "@2026-01-01x", "undue:2026-01-01", "`@2026-01-01`", "[[due:2026-01-01]]"] {
+        assert parse_line(s).date_refs.is_empty()
+    }
+    assert parse_line("@2025-02-29").mentions.is_empty()
+    assert parse_line("@team-ny-us").mentions[0] == "team-ny-us"
+    assert parse_line("every:daily").recurrence.is_none()
+    assert parse_line("every:day").recurrence == .Some(.Day)
+    assert parse_line("every:week").recurrence == .Some(.Week)
+    assert parse_line("every:month").recurrence == .Some(.Month)
+}
+
+test "due buckets compare calendar days across a year boundary" {
+    let today = "2027-01-01"
+    assert due_bucket("2026-12-31", today) == .Overdue
+    assert due_bucket(today, today) == .Today
+    assert due_bucket("2027-01-02", today) == .Upcoming
+    assert due_bucket("", today) == .Someday
+}
+
+test "recurrence clamps months, crosses years and skips Saturday and Sunday" {
+    let jan = DayDate { year: 2024, month: 1, day: 31 }
+    assert format_iso(next_due_date(jan, .Month)) == "2024-02-29"
+    assert format_iso(next_due_date(DayDate { year: 2025, month: 1, day: 31 }, .Month)) == "2025-02-28"
+    let fri = DayDate { year: 2021, month: 12, day: 31 }
+    assert format_iso(next_due_date(fri, .Month)) == "2022-01-31"
+    assert format_iso(next_due_date(fri, .Week)) == "2022-01-07"
+    assert format_iso(next_due_date(fri, .Day)) == "2022-01-01"
+    for i in 0..3 {
+        assert format_iso(next_due_date(add_days(fri, i.to_i64()), .Weekday)) == "2022-01-03"
+    }
+    assert format_iso(next_due_date(add_days(fri, 3), .Weekday)) == "2022-01-04"
+}
+
+test "completing a recurring task advances only its date and never duplicates its successor" {
+    let today = DayDate { year: 2026, month: 12, day: 29 }
+    let source = "  * [ ] !!! Café @maya #trip due:2024-01-31 every:month  "
+    let next = "  * [ ] !!! Café @maya #trip due:2024-02-29 every:month  "
+    let checked = "  * [x] !!! Café @maya #trip due:2024-01-31 every:month  "
+    let body = "Intro\r\n$source\r\nEnd\r\n"
+    let saved = edit_task(body, 1, .Toggle, today)?
+    assert saved == "Intro\r\n$checked\r\n$next\r\nEnd\r\n"
+    let reopened = edit_task(saved, 1, .Toggle, today)?
+    assert reopened == "Intro\r\n$source\r\n$next\r\nEnd\r\n"
+    assert edit_task(reopened, 1, .Toggle, today)? == saved
+    assert edit_task("$source\nEnd\n$next", 0, .Toggle, today)? == "$checked\nEnd\n$next"
+    assert edit_task("- [ ] A every:day", 0, .Toggle, today)? == "- [x] A every:day\n- [ ] A every:day due:2026-12-30"
+    assert edit_task("- [ ] A `every:day`", 0, .Toggle, today)? == "- [x] A `every:day`"
+    assert edit_task("- [ ] A @2021-12-31 every:weekday", 0, .Toggle, today)? ==
+        "- [x] A @2021-12-31 every:weekday\n- [ ] A @2022-01-03 every:weekday"
+}
+
+test "rechecking an earlier occurrence leaves its completed successor alone" {
+    let today = DayDate { year: 2026, month: 12, day: 28 }
+    let first = edit_task("- [ ] Walk due:2026-12-28 every:day", 0, .Toggle, today)?
+    let second = edit_task(first, 1, .Toggle, today)?
+    let reopened = edit_task(second, 0, .Toggle, today)?
+    assert edit_task(reopened, 0, .Toggle, today)? == second
+}
+
+test "dates and recurrence rules accept punctuation and preserve it on the next line" {
+    let today = DayDate { year: 2026, month: 12, day: 28 }
+    let line = "- [ ] Walk due:2026-12-31, every:week."
+    assert edit_task(line, 0, .Toggle, today)? ==
+        "- [x] Walk due:2026-12-31, every:week.\n- [ ] Walk due:2027-01-07, every:week."
+    let p = parse_line("- [ ] Call @2026-12-31; every:weekday).")
+    assert p.date_refs.len() == 1 && p.date_refs[0] == "2026-12-31" && p.recurrence == .Some(.Weekday)
+}
+
+test "completing a standup keeps one block on the daily timeline" {
+    let st = AppState.new(DayDate { year: 2026, month: 12, day: 28 }, "- [ ] 09:00-10:00 Standup every:weekday")
+    let _ = reduce(mut st, .Toggle(0))
+    assert st.editor.lines[1] == "- [ ] 09:00-10:00 Standup every:weekday due:2026-12-29"
+    assert st.summary.open_tasks == 1 && st.summary.done_tasks == 1
+    assert st.placed_blocks.len() == 1 && st.placed_blocks[0].block.status == .Done
+    let _ = reduce(mut st, .Toggle(1))
+    assert st.placed_blocks.len() == 1
+}
+
+test "past daily notes place recurring blocks relative to the note date" {
+    provide { std.sys.MemFs } {
+        let db = WorkspaceStore.open_memory()?
+        defer WorkspaceStore.close(move db)
+        let st = sample_state()
+        let body = "- [ ] 09:00-10:00 Walk every:day\n- [ ] 11:00-12:00 Read due:2026-12-28 every:week"
+        let _ = db.save_note("daily/2026-12-28", "daily", "Monday", body, 1)?
+        open_note(mut db, mut st, "daily/2026-12-28")?
+        let _ = reduce(mut st, .Toggle(0))
+        assert st.editor.lines[1].ends_with("due:2026-12-29")
+        assert st.placed_blocks.len() == 2 && st.placed_blocks[1].block.line_index == 2
+        assert st.summary.overdue_tasks == 2
+    }
+}

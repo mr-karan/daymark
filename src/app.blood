@@ -34,6 +34,12 @@ priv fn load_notes(mut db: WorkspaceStore, mut st: AppState) needs { std.sys.Fs 
     for note in move notes {
         cache_note(mut st, move note, .None)
     }
+    if !st.board_filter.project.is_empty() {
+        let found = for note in st.notes {
+            if note.kind == "project" && note.id == st.board_filter.project { break true }
+        } else { false }
+        if !found { st.board_filter.project = "" }
+    }
     if st.overlay == .Search {
         let query = st.palette_query.clone()
         filter_notes(mut st, query)

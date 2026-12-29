@@ -4,7 +4,7 @@ namespace daymark
 pub enum MainView { Editor, Tasks, Review, People, Board, Cards }
 
 @derive(Copy, Eq, Show)
-pub enum TaskFilter { All, Open, Overdue, Done }
+pub enum TaskFilter { All, Open, Due(DueBucket), Done }
 
 @derive(Copy, Eq, Show)
 pub enum Overlay { Closed, Search, Revisions, Themes, Capture, Rename }
@@ -29,6 +29,8 @@ pub fn parse_view(name: str) -> Option<MainView> {
 
 priv const COLUMNS: [str; 4] = ["Planning", "Active", "Waiting", "Done"]
 
+priv const DONE_COLUMN: u64 = 3
+
 priv fn section(line: str) -> Option<u64> {
     for i in 0..COLUMNS.len() {
         if line.trim() == "## ${COLUMNS[i]}" { return .Some(i) }
@@ -42,6 +44,10 @@ pub struct PlannerTask {
     pub line_index: u64
     pub title: str
     pub status: str
+    pub priority: Priority
+    pub due: str
+    pub bucket: DueBucket
+    pub recurrence: Option<Recurrence>
     pub overdue: bool
     pub time: str
     pub column: Option<u64>
@@ -53,7 +59,17 @@ pub struct Reference {
     pub names: Vec<str>
 }
 
+pub struct ProjectSummary {
+    pub open: u64 = 0
+    pub done: u64 = 0
+    pub overdue: u64 = 0
+    pub today: u64 = 0
+    pub names: str = ""
+    pub counts_label: str = ""
+}
+
 pub struct PlanDoc {
+    pub project: ProjectSummary = ProjectSummary {}
     pub excerpt: str = ""
     pub tasks: Vec<PlannerTask> = []
     pub refs: Vec<Reference> = []
@@ -62,7 +78,8 @@ pub struct PlanDoc {
 
 priv fn plan_doc(doc: SearchDoc, today: str) -> PlanDoc {
     let plan = PlanDoc {}
-    let lines = doc.body.split("\n")
+    let lines = split_lines(doc.body)
+    let active = Set.new<str>()
     let column: Option<u64> = .None
     for i in 0..lines.len() {
         let line = lines[i]
@@ -77,18 +94,46 @@ priv fn plan_doc(doc: SearchDoc, today: str) -> PlanDoc {
             let names = Vec.new<str>()
             for name in p.mentions { names.push("@$name") }
             for name in p.tags { names.push("#$name") }
+            if doc.kind == "project" && p.task != .Some(.Done) && p.task != .Some(.Cancelled) {
+                for name in names {
+                    if active.insert(name.clone()) {
+                        if !plan.project.names.is_empty() { plan.project.names.push("   ") }
+                        plan.project.names.push(name)
+                    }
+                }
+            }
             plan.refs.push(Reference { line_index: i, text: line.clone(), names })
         }
         let .Some(mark) = p.task else { continue }
         if mark == .Cancelled { continue }
-        let overdue = false
-        if mark == .Open {
-            for date in p.date_refs { if date < today { overdue = true } }
-            if p.date_refs.is_empty() && doc.kind == "daily" && doc.id < "daily/$today" { overdue = true }
+        let due = p.date_refs.get_cloned(0) ?? ""
+        if due.is_empty() && doc.kind == "daily" && doc.id.starts_with("daily/") {
+            due = doc.id[6..doc.id.len()].clone()
+        }
+        let bucket = due_bucket(due, today)
+        let overdue = mark == .Open && bucket == .Overdue
+        let lane = column
+        if doc.kind == "project" {
+            if mark == .Done {
+                lane = .Some(DONE_COLUMN)
+                plan.project.done += 1
+            } else {
+                if lane.is_none() || lane == .Some(DONE_COLUMN) { lane = .Some(0) }
+                plan.project.open += 1
+                if overdue { plan.project.overdue += 1 }
+                if mark == .Open && bucket == .Today { plan.project.today += 1 }
+            }
         }
         let time = if p.time_range is .Some(r) { format_time_range(r) } else { "" }
         let status = if mark == .Done { "done" } else if mark == .Scheduled { "scheduled" } else { "open" }
-        plan.tasks.push(PlannerTask { note_id: doc.id.clone(), line_index: i, title: p.title, status, overdue, time, column })
+        plan.tasks.push(PlannerTask {
+            note_id: doc.id.clone(), line_index: i, title: p.title, status, overdue, time, column: lane,
+            priority: p.priority, recurrence: p.recurrence, due, bucket
+        })
+    }
+    if doc.kind == "project" {
+        let s = plan.project
+        plan.project.counts_label = "${s.open} open    ·    ${s.done} done    ·    ${s.overdue} overdue    ·    ${s.today} today"
     }
     plan
 }
@@ -98,8 +143,32 @@ priv fn accepts_task(t: PlannerTask, filter: TaskFilter) -> bool {
         .All => true
         .Open => t.status != "done"
         .Done => t.status == "done"
-        .Overdue => t.overdue
+        .Due(bucket) => t.status == "open" && t.bucket == bucket
     }
+}
+
+pub struct BoardFilter {
+    pub project: str = ""
+    pub priority: Priority = .None
+    pub due: TaskFilter = .All
+}
+
+priv fn board_lane(t: PlannerTask, filter: BoardFilter) -> Option<u64> {
+    if !filter.project.is_empty() && filter.project != t.note_id { return .None }
+    if filter.priority != .None && t.priority != filter.priority { return .None }
+    if !accepts_task(t, filter.due) { return .None }
+    t.column
+}
+
+priv fn board_counts(st: AppState) -> [u64; 4] {
+    let counts = [0u64, 0u64, 0u64, 0u64]
+    for i in 0..st.notes.len() {
+        if st.notes[i].kind != "project" { continue }
+        for t in st.plans[i].tasks {
+            if board_lane(t, st.board_filter) is .Some(lane) { counts[lane] += 1 }
+        }
+    }
+    counts
 }
 
 @derive(Copy)
@@ -110,7 +179,7 @@ pub enum TaskEdit {
     Forward
 }
 
-priv fn edit_task(body: str, index: u64, edit: TaskEdit) -> str fails { bsqlite.Error } {
+priv fn edit_task(body: str, index: u64, edit: TaskEdit, today: DayDate) -> str fails { bsqlite.Error } {
     let newline = if body.contains("\r\n") { "\r\n" } else { "\n" }
     let lines = body.split(newline)
     if index >= lines.len() { fail bsqlite.Error.NotFound }
@@ -118,7 +187,14 @@ priv fn edit_task(body: str, index: u64, edit: TaskEdit) -> str fails { bsqlite.
     let at = skip_spaces(line, 0)
     let .Some(status) = task_marker(line, at) else { fail bsqlite.Error.Mismatch }
     match edit {
-        .Toggle => lines[index] = toggle_task_line(line)
+        .Toggle => {
+            let checked = toggle_task_line(line)
+            if next_occurrence(lines.view_of(), index, today) is .Some(next) {
+                checked.push(newline)
+                checked.push(next)
+            }
+            lines[index] = move checked
+        }
         .Schedule(range) => {
             if range.start_min >= range.end_min || range.end_min > 1440 { fail bsqlite.Error.Usage }
             lines[index] = set_time_block_line(line, range)
@@ -129,10 +205,15 @@ priv fn edit_task(body: str, index: u64, edit: TaskEdit) -> str fails { bsqlite.
         }
         .Move(dest) => {
             if dest >= COLUMNS.len() { fail bsqlite.Error.Usage }
+            let spawn: Option<str> = if dest == DONE_COLUMN { next_occurrence(lines.view_of(), index, today) } else { .None }
+            if (dest == DONE_COLUMN) != (status == .Done) { line = toggle_task_line(line) }
             let next = Vec.new<str>()
             let moved = false
             for i in 0..lines.len() {
-                if i == index { continue }
+                if i == index {
+                    if spawn is .Some(upcoming) { next.push(upcoming.clone()) }
+                    continue
+                }
                 next.push(lines[i].clone())
                 if !moved && section(lines[i]) == .Some(dest) {
                     next.push(line.clone())
@@ -175,7 +256,7 @@ priv fn change_task(mut db: WorkspaceStore, id: str, index: u64, edit: TaskEdit,
     if previous_line is .Some(line) && split_lines(n.body).get_cloned(index) != .Some(line.clone()) {
         fail bsqlite.Error.Mismatch
     }
-    let body = edit_task(n.body, index, edit)?
+    let body = edit_task(n.body, index, edit, daily_date(n.kind, id) ?? today)?
     if edit is .Forward {
         let target = note_id(today)
         if target == id { fail bsqlite.Error.Usage }

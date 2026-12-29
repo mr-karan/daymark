@@ -90,7 +90,7 @@ test "external note edits refresh a clean editor and cannot overwrite a pending 
 test "board moves preserve CRLF, Markdown metadata and the trailing newline" {
     let line = "  * [ ] Send café proof #design @maya  "
     let body = "## Planning\r\n$line\r\n## Active\r\nText\r\n"
-    assert edit_task(body, 1, .Move(1))? == "## Planning\r\n## Active\r\n$line\r\nText\r\n"
+    assert edit_task(body, 1, .Move(1), sample_state().today)? == "## Planning\r\n## Active\r\n$line\r\nText\r\n"
 }
 
 test "clicking the hub checkbox edits its source and the source chip opens it" {
@@ -119,5 +119,159 @@ test "clicking the hub checkbox edits its source and the source chip opens it" {
         w.input_with(mut st, .Down { x: chip.x + 6.0, y: chip.y + 6.0 }, draw_app, on_msg)
         w.input_with(mut st, .Up { x: chip.x + 6.0, y: chip.y + 6.0 }, draw_app, on_msg)
         assert st.pending.len() == 1 && st.pending[0] is .OpenNote(id) && id == "notes/first"
+    }
+}
+
+test "moving to Done checks the task and leaves its next occurrence in the source section" {
+    let today = DayDate { year: 2026, month: 12, day: 31 }
+    let task = "- [ ] Check !! @2026-12-31 every:week"
+    let body = "## Waiting\n$task\n## Done\n"
+    let moved = edit_task(body, 1, .Move(3), today)?
+    assert moved == "## Waiting\n- [ ] Check !! @2027-01-07 every:week\n## Done\n- [x] Check !! @2026-12-31 every:week\n"
+    let reopened = edit_task(moved, 3, .Move(2), today)?
+    assert reopened == "## Waiting\n$task\n- [ ] Check !! @2027-01-07 every:week\n## Done\n"
+    assert edit_task(reopened, 1, .Move(3), today)? == moved
+    assert edit_task("## Done\n* [X] A", 1, .Move(0), today)? == "## Done\n## Planning\n* [ ] A"
+}
+
+test "board aggregates only projects and intersects note, priority and due filters" {
+    provide { std.sys.MemFs } {
+        let db = WorkspaceStore.open_memory()?
+        defer WorkspaceStore.close(move db)
+        let st = sample_state()
+        let _ = db.save_note("notes/x", "note", "X", "## Active\n- [ ] Nonproject !!! due:2026-12-31", 1)?
+        let _ = db.save_note("projects/a", "project", "A", "- [ ] Sketch ! #map @liz\n## Active\n- [ ] Check !!! @2026-12-31 @liz\n- [x] Print #old\n- [-] Skip\n- [ ] Late !! due:2026-12-30", 2)?
+        let _ = db.save_note("projects/b", "project", "B", "## Active\n- [ ] Read !!! due:2027-01-01\n## Done\n- [x] Filed due:2025-12-31", 3)?
+        load_notes(mut db, mut st)?
+        let cols = board_counts(st)
+        assert cols[0] == 1 && cols[1] == 3 && cols[2] == 0 && cols[3] == 2
+        assert st.notes[1].id == "projects/a"
+        let a = st.plans[1].project
+        assert a.open == 3 && a.done == 1 && a.overdue == 1 && a.today == 1
+        assert a.names == "@liz   #map"
+        let _ = reduce(mut st, .BoardPriority(.High))
+        assert board_counts(st)[1] == 2 && board_counts(st)[0] == 0
+        let _ = reduce(mut st, .BoardDue(.Due(.Today)))
+        let filtered = board_counts(st)
+        assert filtered[1] == 1 && board_lane(st.plans[1].tasks[1], st.board_filter) == .Some(1)
+        let _ = reduce(mut st, .BoardProject("projects/b"))
+        assert board_counts(st)[1] == 0
+        let _ = reduce(mut st, .BoardDue(.Due(.Upcoming)))
+        assert board_counts(st)[1] == 1
+        let _ = reduce(mut st, .BoardPriority(.None))
+        let _ = reduce(mut st, .BoardProject(""))
+        let _ = reduce(mut st, .BoardDue(.Due(.Overdue)))
+        assert board_counts(st)[1] == 1 && board_counts(st)[3] == 0
+        let _ = reduce(mut st, .BoardDue(.Due(.Someday)))
+        assert board_counts(st)[0] == 1 && board_counts(st)[1] == 0
+    }
+}
+
+priv fn click_planner(mut w: ui.Scene<Msg>, mut st: AppState, id: ui.Id) {
+    let .Some(box) = w.rect_of(id) else { assert false; return }
+    let x = box.x + box.w / 2.0
+    let y = box.y + box.h / 2.0
+    w.input_with(mut st, .Down { x, y }, draw_app, on_msg)
+    w.input_with(mut st, .Up { x, y }, draw_app, on_msg)
+}
+
+test "project switcher and filter clicks select the right source for recurring tasks" {
+    provide { std.sys.MemFs } {
+        let db = WorkspaceStore.open_memory()?
+        defer WorkspaceStore.close(move db)
+        let st = sample_state()
+        let body = "## Active\n- [ ] Check !!! due:2026-12-31 every:day"
+        let _ = db.save_note("projects/a", "project", "A", body, 1)?
+        let _ = db.save_note("projects/b", "project", "B", body, 2)?
+        load_notes(mut db, mut st)?
+        let _ = reduce(mut st, .View(.Board))
+        let sh = ui.Window.headless(.Dark)
+        let w = ui.Scene.open<Msg>(640, 1280.0, 820.0)
+        let text = ui.OutlineText { advance: 8.5 }
+        let root = ui.key("studio").child("panes").child("planner")
+        let _ = w.step_with(st, mut sh, text, draw_app)
+        click_planner(mut w, mut st, root.child("projects").child("summaries").index(1))
+        assert st.board_filter.project == "projects/a"
+        let _ = w.step_with(st, mut sh, text, draw_app)
+        click_planner(mut w, mut st, root.child("filters").child("priority").child("High"))
+        assert st.board_filter.priority == .High
+        let _ = w.step_with(st, mut sh, text, draw_app)
+        click_planner(mut w, mut st, root.child("filters").child("due").child("Today"))
+        assert st.board_filter.due == .Due(.Today)
+        let _ = w.step_with(st, mut sh, text, draw_app)
+        click_planner(mut w, mut st, root.child("heading").child("all"))
+        assert st.board_filter.project.is_empty()
+        let _ = w.step_with(st, mut sh, text, draw_app)
+        let cards = root.child("board").index(1).child("cards")
+        click_planner(mut w, mut st, cards.child("projects/a").index(1).child("move").child("icon"))
+        let effect = st.pending.remove(0)?
+        let _ = handle_effect(mut db, mut st, move effect, "", 3)?
+        assert db.get_note("projects/a")? is .Some(a) && a.body == "## Active\n- [x] Check !!! due:2026-12-31 every:day\n- [ ] Check !!! due:2027-01-01 every:day"
+        assert db.get_note("projects/b")? is .Some(b) && b.body == body
+        let _ = reduce(mut st, .View(.Tasks))
+        w.invalidate()
+        let _ = w.step_with(st, mut sh, text, draw_app)
+        click_planner(mut w, mut st, root.child("filters").child("Upcoming"))
+        let _ = w.step_with(st, mut sh, text, draw_app)
+        assert st.task_filter == .Due(.Upcoming)
+        let rows = root.child("tasks")
+        assert w.rect_of(rows.index(0).index(2).child("repeat")).is_some()
+        assert w.rect_of(rows.index(1).index(1).child("icon")).is_none()
+    }
+}
+
+test "weekly review progress fills its track after a sidebar resize" {
+    provide { std.sys.MemFs } {
+        let db = WorkspaceStore.open_memory()?
+        defer WorkspaceStore.close(move db)
+        let st = sample_state()
+        let _ = db.save_note(st.active_note_id, "daily", "Today", "- [x] Sent", 1)?
+        load_notes(mut db, mut st)?
+        let _ = reduce(mut st, .View(.Review))
+        let sh = ui.Window.headless(.Dark)
+        let w = ui.Scene.open<Msg>(640, 1280.0, 820.0)
+        let text = ui.OutlineText { advance: 8.5 }
+        let track = ui.key("studio").child("panes").child("planner").child("track")
+        for width in [170.0f32, 380.0f32] {
+            st.sidebar_w = width
+            w.invalidate()
+            let _ = w.step_with(st, mut sh, text, draw_app)
+            let .Some(outer) = w.rect_of(track) else { assert false; return }
+            let .Some(inner) = w.rect_of(track.child("progress")) else { assert false; return }
+            assert outer.w == inner.w && inner.w > 800.0
+        }
+    }
+}
+
+test "a forwarded daily task has no due badge and leaves the overdue filter" {
+    let st = sample_state()
+    cache_note(mut st, StoredNote {
+        id: "daily/2026-12-27", kind: "daily", title: "Sunday", rev: 1, updated_ms: 1,
+        body: "- [>] Boat\n- [ ] Ferry"
+    }, .None)
+    let _ = reduce(mut st, .View(.Tasks))
+    let sh = ui.Window.headless(.Dark)
+    let w = ui.Scene.open<Msg>(640, 1280.0, 820.0)
+    let text = ui.OutlineText { advance: 8.5 }
+    let rows = ui.key("studio").child("panes").child("planner").child("tasks").index(0)
+    let _ = w.step_with(st, mut sh, text, draw_app)
+    assert !st.plans[0].tasks[0].overdue && st.plans[0].tasks[1].overdue
+    assert w.rect_of(rows.index(0).child("scheduled")).is_some() && w.rect_of(rows.index(0).child("due")).is_none()
+    let _ = reduce(mut st, .Filter(.Due(.Overdue)))
+    w.invalidate()
+    let _ = w.step_with(st, mut sh, text, draw_app)
+    assert w.rect_of(rows.index(0).child("icon")).is_none() && w.rect_of(rows.index(1).child("icon")).is_some()
+}
+
+test "warm tasks and project board redraws allocate nothing" {
+    let st = bench_planner(DayDate { year: 2026, month: 12, day: 28 })
+    cache_note(mut st, StoredNote {
+        id: "projects/a-long-project-identifier", kind: "project", title: "A long project title for redraws",
+        body: "- [ ] Check due:2027-01-01 every:weekday #design @alexandra #release", rev: 1, updated_ms: 2
+    }, .None)
+    for view in [MainView.Tasks, .Board] {
+        st.main_view = view
+        let frame = bench_scene(st)
+        assert frame.errors == 0 && frame.allocs == 0
     }
 }

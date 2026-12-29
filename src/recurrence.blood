@@ -1,0 +1,88 @@
+namespace daymark
+
+@derive(Copy, Eq, Show, std.Json)
+pub enum Recurrence { Day, Week, Weekday, Month }
+
+@derive(Copy, Eq, Show, std.Json)
+pub enum DueBucket { Overdue, Today, Upcoming, Someday }
+
+pub fn due_bucket(due: str, today: str) -> DueBucket {
+    if due.is_empty() { return .Someday }
+    if due < today { return .Overdue }
+    if due == today { return .Today }
+    .Upcoming
+}
+
+pub fn next_due_date(date: DayDate, rule: Recurrence) -> DayDate {
+    match rule {
+        .Day => add_days(date, 1)
+        .Week => add_days(date, 7)
+        .Weekday => {
+            let weekday = monday_offset(std.time.days_from_civil(civil(date)))
+            add_days(date, if weekday >= 4 { 7 - weekday } else { 1 })
+        }
+        .Month => {
+            let (year, month) = next_month(date.year, date.month)
+            let last = std.time.days_in_month(year, std.time.Month(month))
+            DayDate { year, month, day: std.num.min(date.day, last) }
+        }
+    }
+}
+
+priv fn date_shaped(name: str) -> bool {
+    if name.len() != 10 || name.byte(4) != '-' || name.byte(7) != '-' { return false }
+    for i in 0..10 {
+        if i != 4 && i != 7 && !std.text.is_ascii_digit(name.byte(i)) { return false }
+    }
+    true
+}
+
+priv fn task_token(mut p: ParsedLine, s: str, i: u64) -> Option<InlineSpan> {
+    if i > 0 && !std.text.is_ascii_space(s.byte(i - 1)) { return .None }
+    let end = i
+    while end < s.len() && !std.text.is_ascii_space(s.byte(end)) { end += 1 }
+    if s.byte(i) != '!' {
+        while end > i {
+            let last = s.byte(end - 1)
+            if last != ',' && last != '.' && last != ';' && last != ')' { break }
+            end -= 1
+        }
+    }
+    let token = s[i..end]
+    if token == "!" || token == "!!" || token == "!!!" {
+        p.priority = match token { "!" => .Low, "!!" => .Med, _ => .High }
+        return .Some(InlineSpan { kind: .Priority, start: i, end })
+    }
+    if token.starts_with("every:") {
+        let rule: Recurrence = match token {
+            "every:day" => .Day
+            "every:week" => .Week
+            "every:weekday" => .Weekday
+            "every:month" => .Month
+            _ => return .None
+        }
+        p.recurrence = .Some(rule)
+        return .Some(InlineSpan { kind: .Recurrence, start: i, end })
+    }
+    let start = if token.starts_with("due:") { i + 4 } else if token.starts_with("@") { i + 1 } else { return .None }
+    if end - start != 10 || parse_iso(s[start..end]).is_none() { return .None }
+    p.date_refs.push(s[start..end].clone())
+    .Some(InlineSpan { kind: .DateRef, start: i, end })
+}
+
+priv fn next_occurrence(lines: [str], index: u64, today: DayDate) -> Option<str> {
+    let line = lines[index]
+    if !line.contains("every:") { return .None }
+    let parsed = parse_line(line)
+    if parsed.task != .Some(.Open) { return .None }
+    let .Some(rule) = parsed.recurrence else { return .None }
+    let next = for span in parsed.spans {
+        if span.kind != .DateRef { continue }
+        let .Some(date) = parse_iso(line[span.end - 10..span.end]) else { return .None }
+        let due = format_iso(next_due_date(date, rule))
+        break "${line[0..span.end - 10]}$due${line[span.end..line.len()]}"
+    } else { "$line due:${format_iso(next_due_date(today, rule))}" }
+    let completed = toggle_task_line(next)
+    for existing in lines { if existing == next || existing == completed { return .None } }
+    .Some(next)
+}

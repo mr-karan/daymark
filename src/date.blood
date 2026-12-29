@@ -26,6 +26,11 @@ priv fn day_date(d: std.time.Date) -> DayDate {
 
 pub fn note_id(d: DayDate) -> str { "daily/${format_iso(d)}" }
 
+priv fn daily_date(kind: str, id: str) -> Option<DayDate> {
+    if kind == "daily" && id.starts_with("daily/") { return parse_iso(id[6..id.len()]) }
+    .None
+}
+
 pub fn format_iso(d: DayDate) -> str { std.time.format_date(civil(d)) }
 
 pub fn parse_iso(s: str) -> Option<DayDate> {

@@ -369,9 +369,17 @@ pub fn EditorBuf.outdent_line(mut e: EditorBuf) {
     rewrite_line(mut e, line, move next)
 }
 
-pub fn EditorBuf.toggle_task_at(mut e: EditorBuf, line: u64) {
+pub fn EditorBuf.toggle_task_at(mut e: EditorBuf, line: u64, note_day: Option<DayDate> = .None) {
     if line >= e.lines.len() { return }
     let next = toggle_task_line(e.lines[line])
+    if note_day is .Some(date) && next_occurrence(e.lines.view_of(), line, date) is .Some(upcoming) {
+        let cursor = e.cursor
+        if cursor.line > line { cursor.line += 1 }
+        let end = Pos { line, col: e.lines[line].len() }
+        replace_range(mut e, Pos { line, col: 0 }, end, "$next\n$upcoming")
+        e.set_cursor(cursor, false)
+        return
+    }
     rewrite_line(mut e, line, move next)
 }
 

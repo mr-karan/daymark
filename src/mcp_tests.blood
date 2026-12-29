@@ -131,3 +131,61 @@ test "screenshot control refuses unsafe names, symlinks and overwrites at enqueu
         assert std.sys.Fs.read_text(target)? == "existing" && db.poll_pending_commands()?.len() == 1
     }
 }
+
+test "MCP overdue tasks exclude forwarded originals in past daily notes" {
+    provide { std.sys.MemFs, std.sys.Clock.Fixed } {
+        let db = WorkspaceStore.open_memory()?
+        defer WorkspaceStore.close(move db)
+        let s = new_session(false)?
+        let _ = ready_session(mut s)?
+        let _ = db.save_note("daily/2026-12-27", "daily", "Sunday", "- [>] Boat\n- [ ] Ferry", 1)?
+        let overdue = call_rpc(mut s, mut db, "tasks_list", r#"{"status":"overdue"}"#)?
+        assert overdue.contains("Ferry") && !overdue.contains("Boat")
+    }
+}
+
+test "MCP toggle checks exact line and revision before inserting a recurrence" {
+    provide { std.sys.MemFs, std.sys.Clock.Fixed } {
+        let db = WorkspaceStore.open_memory()?
+        defer WorkspaceStore.close(move db)
+        let s = new_session(false)?
+        let _ = ready_session(mut s)?
+        let _ = db.save_note("p", "project", "P", "- [ ] Walk every:day\n- [ ] Ferry", 1)?
+        let args = r#"{"note_id":"p","line_index":0,"expect":"- [ ] Walk every:day","expected_rev":1}"#
+        assert call_rpc(mut s, mut db, "task_toggle", args)?.contains("[x] Walk every:day")
+        assert call_rpc(mut s, mut db, "task_toggle", r#"{"note_id":"p","line_index":1,"expect":"- [ ] Ferry"}"#)?.contains("Mismatch")
+        assert call_rpc(mut s, mut db, "task_toggle", r#"{"note_id":"p","line_index":2,"expected_rev":1}"#)?.contains("Revision conflict")
+        assert db.get_note("p")? is .Some(n) && n.rev == 2 && n.body == "- [x] Walk every:day\n- [ ] Walk every:day due:2026-12-29\n- [ ] Ferry"
+    }
+}
+
+test "MCP schedule checks exact line and revision before setting a time block" {
+    provide { std.sys.MemFs, std.sys.Clock.Fixed } {
+        let db = WorkspaceStore.open_memory()?
+        defer WorkspaceStore.close(move db)
+        let s = new_session(false)?
+        let _ = ready_session(mut s)?
+        let _ = db.save_note("p", "project", "P", "- [ ] Ferry", 1)?
+        let args = r#"{"note_id":"p","line_index":0,"start_min":600,"end_min":660,"expect":"- [ ] Ferry","expected_rev":1}"#
+        assert call_rpc(mut s, mut db, "task_schedule", args)?.contains("10:00-11:00 Ferry")
+        assert call_rpc(mut s, mut db, "task_schedule", r#"{"note_id":"p","line_index":0,"start_min":540,"end_min":600,"expect":"Ferry"}"#)?.contains("Mismatch")
+        assert call_rpc(mut s, mut db, "task_schedule", r#"{"note_id":"p","line_index":0,"start_min":540,"end_min":600,"expected_rev":1}"#)?.contains("Revision conflict")
+        assert db.get_note("p")? is .Some(n) && n.rev == 2 && n.body == "- [ ] 10:00-11:00 Ferry"
+    }
+}
+
+test "MCP note and timeline keep only the original recurring block on a past day" {
+    provide { std.sys.MemFs, std.sys.Clock.Fixed } {
+        let db = WorkspaceStore.open_memory()?
+        defer WorkspaceStore.close(move db)
+        let s = new_session(false)?
+        let _ = ready_session(mut s)?
+        let _ = db.save_note("daily/2026-12-24", "daily", "Thursday", "- [ ] 09:00-10:00 Standup every:weekday", 1)?
+        let args = r#"{"note_id":"daily/2026-12-24","line_index":0}"#
+        assert call_rpc(mut s, mut db, "task_toggle", args)?.contains("due:2026-12-25")
+        let note = call_rpc(mut s, mut db, "note_read", r#"{"note_id":"daily/2026-12-24"}"#)?
+        assert note.contains("\"line_index\":0") && !note.contains("\"line_index\":1")
+        let timeline = call_rpc(mut s, mut db, "timeline_get", r#"{"date":"2026-12-24"}"#)?
+        assert timeline.contains("\"lane_count\":1") && !timeline.contains("\"line_index\":1")
+    }
+}

@@ -3,14 +3,14 @@ namespace daymark
 @derive(Copy, Eq, Show, std.Json)
 pub enum TaskStatus { Open, Done, Cancelled, Scheduled }
 
-@derive(Copy, Eq, Show)
+@derive(Copy, Eq, Show, std.Json)
 pub enum Priority { None, Low, Med, High }
 
 @derive(Copy, Eq, Show)
 pub struct TimeRange { pub start_min: u16, pub end_min: u16 }
 
 @derive(Copy, Eq, Show)
-pub enum SpanKind { Plain, Heading, Checkbox, TimeBlock, Tag, Mention, WikiLink, DateRef, Priority, Code, Muted }
+pub enum SpanKind { Plain, Heading, Checkbox, TimeBlock, Tag, Mention, WikiLink, DateRef, Priority, Recurrence, Code, Muted }
 
 @derive(Copy, Eq, Show)
 pub struct InlineSpan { pub kind: SpanKind, pub start: u64, pub end: u64 }
@@ -25,6 +25,7 @@ pub struct ParsedLine {
     pub tags: Vec<str> = []
     pub mentions: Vec<str> = []
     pub links: Vec<str> = []
+    pub recurrence: Option<Recurrence> = .None
     pub date_refs: Vec<str> = []
 }
 
@@ -130,22 +131,18 @@ priv fn inline_token(mut p: ParsedLine, s: str, i: u64, mut may_link: bool) -> O
         }
     }
     if i > 0 && name_byte(s.byte(i - 1)) { return .None }
+    if b == '!' || b == '@' || b == 'd' || b == 'e' {
+        if task_token(mut p, s, i) is .Some(token) { return .Some(token) }
+    }
     if b == '#' || b == '@' {
         let j = i + 1
         while j < s.len() && name_byte(s.byte(j)) { j += 1 }
         if j == i + 1 { return .None }
         let name = s[i + 1..j].clone()
+        if b == '@' && date_shaped(name) { return .None }
         if b == '#' { p.tags.push(name) } else { p.mentions.push(name) }
         let kind: SpanKind = if b == '#' { .Tag } else { .Mention }
         return .Some(InlineSpan { kind, start: i, end: j })
-    }
-    if b == '!' && (i == 0 || s.byte(i - 1) != '!') {
-        let j = i + 1
-        while j < s.len() && s.byte(j) == '!' { j += 1 }
-        if j - i <= 3 && (j == s.len() || std.text.is_ascii_space(s.byte(j))) {
-            p.priority = match j - i { 1 => .Low, 2 => .Med, _ => .High }
-            return .Some(InlineSpan { kind: .Priority, start: i, end: j })
-        }
     }
     if b != '>' && (b < '0' || b > '2') { return .None }
     let end = i + 11
@@ -192,7 +189,7 @@ pub fn parse_line(line: str) -> ParsedLine {
     while i < line.len() {
         if inline_token(mut p, line, i, mut may_link) is .Some(span) {
             if text_start < i { p.spans.push(InlineSpan { kind: plain, start: text_start, end: i }) }
-            if span.kind is .TimeBlock | .Priority {
+            if span.kind is .TimeBlock | .Priority | .Recurrence || (span.kind == .DateRef && p.task.is_some()) {
                 if title_start < i { p.title.push(line[title_start..i]) }
                 title_start = skip_spaces(line, span.end)
             }
@@ -247,11 +244,11 @@ priv struct SummaryBuilder {
     links: Set<str> = Set.new<str>()
 }
 
-priv fn add_summary_line(mut b: SummaryBuilder, p: ParsedLine, line_index: u64, today_iso: str) {
+priv fn add_summary_line(mut b: SummaryBuilder, p: ParsedLine, line_index: u64, today_iso: str, note_iso: str) {
     if p.task is .Some(status) {
         if status == .Done { b.summary.done_tasks += 1 }
-        if status is .Open | .Scheduled {
-            b.summary.open_tasks += 1
+        if status is .Open | .Scheduled { b.summary.open_tasks += 1 }
+        if status == .Open {
             for date in p.date_refs {
                 if date < today_iso {
                     b.summary.overdue_tasks += 1
@@ -260,7 +257,9 @@ priv fn add_summary_line(mut b: SummaryBuilder, p: ParsedLine, line_index: u64, 
             }
         }
     }
-    if p.time_range is .Some(r) {
+    let future_repeat = p.recurrence.is_some() &&
+        !p.date_refs.is_empty() && p.date_refs[0] > note_iso
+    if p.time_range is .Some(r) && !future_repeat {
         b.summary.time_blocks.push(TimeBlock {
             line_index, title: p.title.clone(), status: p.task ?? .Open,
             start_min: r.start_min, end_min: r.end_min
@@ -285,10 +284,11 @@ priv fn may_affect_summary(line: str) -> bool {
     false
 }
 
-pub fn extract_summary(lines: [str], today_iso: str) -> NoteSummary {
+pub fn extract_summary(lines: [str], today_iso: str, note_iso: str = "") -> NoteSummary {
     let b = SummaryBuilder {}
+    let day = if note_iso.is_empty() { today_iso } else { note_iso }
     for i in 0..lines.len {
-        if may_affect_summary(lines[i]) { add_summary_line(mut b, parse_line(lines[i]), i, today_iso) }
+        if may_affect_summary(lines[i]) { add_summary_line(mut b, parse_line(lines[i]), i, today_iso, day) }
     }
     b.summary
 }

@@ -93,15 +93,15 @@ test "summary skips prose without allocating and matches a full parse of every l
     let today = "2024-02-15"
     let all = SummaryBuilder {}
     for i in 0..lines.len() {
-        add_summary_line(mut all, parse_line(lines[i]), i, today)
+        add_summary_line(mut all, parse_line(lines[i]), i, today, today)
         let one = SummaryBuilder {}
-        add_summary_line(mut one, parse_line(lines[i]), 0, today)
+        add_summary_line(mut one, parse_line(lines[i]), 0, today, today)
         let got = extract_summary(lines.view_of()[i..i + 1], today)
         assert(std.json.encode<NoteSummary>(got) == std.json.encode<NoteSummary>(one.summary))
     }
     let whole = extract_summary(lines.view_of(), today)
     assert(std.json.encode<NoteSummary>(whole) == std.json.encode<NoteSummary>(all.summary))
-    assert(whole.open_tasks == 2 && whole.done_tasks == 1 && whole.overdue_tasks == 1 && whole.time_blocks.len() == 2)
+    assert(whole.open_tasks == 2 && whole.done_tasks == 1 && whole.overdue_tasks == 0 && whole.time_blocks.len() == 2)
     let prose = lines.view_of()[0..7]
     let before = std.perf.heap_allocs()
     let none = extract_summary(prose[0..0], today)
