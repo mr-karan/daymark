@@ -328,7 +328,7 @@ pub fn reduce(mut st: AppState, move msg: Msg) -> ReduceEffect {
         .SelectLine(line) => { st.editor.select_line_at(line); st.editor_selecting = true }
         .EditorDrag(pos) => { st.editor.set_cursor(pos, true); follow_caret(mut st) }
         .EditorUp => st.editor_selecting = false
-        .Toggle(i) => st.editor.toggle_task_at(i)
+        .Toggle(i) => st.editor.toggle_task_at(i, .Some(st.today))
         .Link(name) => return navigate_link(mut st, name)
         .AcceptLink(i) => accept_link(mut st, i)
         .CloseLinkPopup => st.link_popup_open = false
@@ -408,6 +408,9 @@ pub fn reduce(mut st: AppState, move msg: Msg) -> ReduceEffect {
         }
         .View(target) => { st.main_view = target; st.overlay = .Closed; if st.dirty_since_save { return .SaveActive } }
         .Filter(f) => st.task_filter = f
+        .BoardProject(id) => st.board_filter.project = move id
+        .BoardPriority(priority) => st.board_filter.priority = priority
+        .BoardDue(f) => st.board_filter.due = f
         .Person(name) => st.person = move name
         .Task(id, line, edit) => return .Task(move id, line, move edit)
         .Themes => st.overlay = .Themes

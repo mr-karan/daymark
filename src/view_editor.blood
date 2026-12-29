@@ -58,7 +58,7 @@ priv fn span_ink(p: DaymarkPalette, line: ParsedLine, kind: SpanKind) -> ui.Colo
         .Tag => p.tag
         .Mention => p.mention
         .WikiLink => p.wikilink
-        .DateRef => p.accent
+        .DateRef | .Recurrence => p.accent
         .Priority => p.danger
         .Muted => p.text_subtle
         .Code => p.text_muted

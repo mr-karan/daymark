@@ -65,6 +65,9 @@ pub enum Msg {
     Dismiss
     View(MainView)
     Filter(TaskFilter)
+    BoardProject(str)
+    BoardPriority(Priority)
+    BoardDue(TaskFilter)
     Person(str)
     Task(str, u64, TaskEdit)
     Themes
@@ -129,6 +132,7 @@ pub struct AppState {
     pub search_docs: Vec<SearchDoc> = []
     pub active_rev: i64 = 0
     pub main_view: MainView = .Editor
+    pub board_filter: BoardFilter = BoardFilter {}
     pub task_filter: TaskFilter = .All
     pub person: str = ""
     pub capture_text: str = ""

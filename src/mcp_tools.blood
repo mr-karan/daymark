@@ -155,7 +155,7 @@ priv fn tasks_json(mut db: WorkspaceStore, args: TaskArgs, today: str) -> str ne
     let filter: TaskFilter = match args.status {
         "open" => .Open
         "done" => .Done
-        "overdue" => .Overdue
+        "overdue" => .Due(.Overdue)
         "all" => .All
         _ => fail bsqlite.Error.Usage
     }
