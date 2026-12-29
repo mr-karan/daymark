@@ -1,0 +1,87 @@
+namespace daymark_store
+
+pub fn store_text(row: bsqlite.OutRow, column: u64) -> str fails { bsqlite.Error } {
+    let .Some(value) = row.vals[column].as_str() else { fail bsqlite.Error.Mismatch }
+    value
+}
+
+pub fn store_int(row: bsqlite.OutRow, column: u64) -> i64 fails { bsqlite.Error } {
+    let .Some(value) = row.vals[column].as_i64() else { fail bsqlite.Error.Mismatch }
+    value
+}
+
+pub fn store_pragma(mut db: bsqlite.Database, sql: str) -> i64 needs { std.sys.Fs } fails { bsqlite.Error } {
+    let rows = db.query(sql)?
+    if rows.is_empty() { fail bsqlite.Error.Unsupported }
+    store_int(rows.rows[0], 0)?
+}
+
+pub fn create_workspace_tables(mut tx: bsqlite.Database) needs { std.sys.Fs } fails { bsqlite.Error } {
+    let _ = tx.exec("CREATE TABLE notes (id TEXT PRIMARY KEY, kind TEXT NOT NULL, title TEXT NOT NULL, body TEXT NOT NULL, updated_ms INTEGER NOT NULL, rev INTEGER NOT NULL DEFAULT 1)")?
+    let _ = tx.exec("CREATE TABLE note_revisions (id INTEGER PRIMARY KEY AUTOINCREMENT, note_id TEXT NOT NULL, rev INTEGER NOT NULL, body TEXT NOT NULL, saved_ms INTEGER NOT NULL, FOREIGN KEY(note_id) REFERENCES notes(id) ON DELETE CASCADE)")?
+    let _ = tx.exec("CREATE INDEX revisions_by_note ON note_revisions(note_id, rev DESC)")?
+    let _ = tx.exec("CREATE VIRTUAL TABLE notes_fts USING fts5(title, body, content='notes', content_rowid='rowid')")?
+    let _ = tx.exec("CREATE TRIGGER notes_ai AFTER INSERT ON notes BEGIN INSERT INTO notes_fts(rowid,title,body) VALUES(new.rowid,new.title,new.body); END")?
+    let _ = tx.exec("CREATE TRIGGER notes_ad AFTER DELETE ON notes BEGIN INSERT INTO notes_fts(notes_fts,rowid,title,body) VALUES('delete',old.rowid,old.title,old.body); END")?
+    let _ = tx.exec("CREATE TRIGGER notes_au AFTER UPDATE ON notes BEGIN INSERT INTO notes_fts(notes_fts,rowid,title,body) VALUES('delete',old.rowid,old.title,old.body); INSERT INTO notes_fts(rowid,title,body) VALUES(new.rowid,new.title,new.body); END")?
+    let _ = tx.exec("CREATE TABLE prefs (key TEXT PRIMARY KEY, value TEXT NOT NULL)")?
+}
+
+pub fn create_control_tables(mut tx: bsqlite.Database) needs { std.sys.Fs } fails { bsqlite.Error } {
+    let _ = tx.exec("CREATE TABLE IF NOT EXISTS agent_commands (id INTEGER PRIMARY KEY AUTOINCREMENT, cmd TEXT NOT NULL, payload TEXT NOT NULL, status TEXT NOT NULL DEFAULT 'pending', result TEXT NOT NULL DEFAULT '', created_ms INTEGER NOT NULL, done_ms INTEGER NOT NULL DEFAULT 0)")?
+    let _ = tx.exec("CREATE INDEX IF NOT EXISTS pending_commands ON agent_commands(status,id)")?
+    let _ = tx.exec("CREATE TABLE IF NOT EXISTS ui_state (singleton INTEGER PRIMARY KEY CHECK(singleton = 1), active_note_id TEXT NOT NULL, active_view TEXT NOT NULL, theme_slug TEXT NOT NULL, cursor_line INTEGER NOT NULL, cursor_col INTEGER NOT NULL, palette_open INTEGER NOT NULL, revisions_open INTEGER NOT NULL, open_tasks INTEGER NOT NULL, done_tasks INTEGER NOT NULL, updated_ms INTEGER NOT NULL)")?
+}
+
+pub fn init_store(mut db: bsqlite.Database, file: bool) needs { std.sys.Fs } fails { bsqlite.Error } {
+    if file {
+        let _ = db.exec("PRAGMA journal_mode = WAL; PRAGMA synchronous = NORMAL; PRAGMA busy_timeout = 5000")?
+    }
+    let _ = db.exec("PRAGMA foreign_keys = ON; PRAGMA trusted_schema = OFF")?
+    let version = store_pragma(mut db, "PRAGMA user_version")?
+    if version == 3 { return }
+    if version < 0 || version > 3 { fail bsqlite.Error.Unsupported }
+    db.transaction_immediate(|mut tx: bsqlite.Database| {
+        let current = store_pragma(mut tx, "PRAGMA user_version")?
+        if current == 3 { return }
+        if current == 0 {
+            create_workspace_tables(mut tx)?
+        }
+        if current < 2 { create_control_tables(mut tx)? }
+        let _ = tx.exec("ALTER TABLE ui_state ADD COLUMN running INTEGER NOT NULL DEFAULT 1")?
+        let _ = tx.exec("ALTER TABLE notes ADD COLUMN id_lower TEXT")?
+        let rows = tx.query("SELECT id FROM notes")?
+        for row in rows.rows {
+            let id = store_text(row, 0)?
+            let _ = tx.exec_params("UPDATE notes SET id_lower=? WHERE id=?",
+                [bsqlite.OwnedVal.text(std.text.lower(id)), bsqlite.OwnedVal.text(id)])?
+        }
+        let _ = tx.exec("CREATE UNIQUE INDEX notes_by_lower ON notes(id_lower)") catch {
+            bsqlite.Error.Constraint => fail bsqlite.Error.Usage, _ => ?
+        }
+        let _ = tx.exec("PRAGMA user_version = 3")?
+    })?
+}
+
+pub fn validate_note_id(id: str) fails { bsqlite.Error } {
+    if id.is_empty() || id.len() > 240 || id.trim() != id { fail bsqlite.Error.Usage }
+    let start = true
+    let seg_len = 0u64
+    for i in 0..id.len() {
+        let c = id.byte(i)
+        if c < 32 || (start && (c == '.' || c == '/')) { fail bsqlite.Error.Usage }
+        match c {
+            '\\' | ':' | '*' | '?' | '"' | '<' | '>' | '|' => fail bsqlite.Error.Usage
+            _ => {}
+        }
+        if c == '/' {
+            if seg_len > 200 { fail bsqlite.Error.Usage }
+            seg_len = 0
+            start = true
+        } else {
+            seg_len += 1
+            start = false
+        }
+    }
+    if start || seg_len > 200 { fail bsqlite.Error.Usage }
+}

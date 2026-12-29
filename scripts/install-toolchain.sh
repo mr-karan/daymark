@@ -22,6 +22,10 @@ PKG_DIRS=(
   pkg/jsonrpc
   pkg/mcp
   pkg/image
+  pkg/html
+  pkg/schedule
+  pkg/tls
+  pkg/http
 )
 
 FORCE=0
@@ -101,6 +105,11 @@ install_pkg_bundle() {
         && -f "$pkg_dest/time/package.blood" \
         && -f "$pkg_dest/jsonrpc/package.blood" \
         && -f "$pkg_dest/mcp/package.blood" \
+        && -f "$pkg_dest/html/package.blood" \
+        && -f "$pkg_dest/schedule/package.blood" \
+        && -f "$pkg_dest/tls/package.blood" \
+        && -f "$pkg_dest/tls/io/package.blood" \
+        && -f "$pkg_dest/http/package.blood" \
         && -f "$pkg_dest/image/package.blood" ]]; then
     return 0
   fi

@@ -1,0 +1,139 @@
+namespace daymark_sync
+
+test "serve requires a token unless explicitly disabled" {
+    assert options(["serve", "--data", "db"], "") is .None
+    assert options(["serve", "--data", "db"], "secret") is .Some(_)
+    assert options(["serve", "--data", "db", "--allow-unauth"], "") is .Some(_)
+    assert !token_matches("", "Bearer ")
+    assert !token_matches("secret", "")
+    assert !token_matches("secret", "Bearer secreT")
+    assert !token_matches("secret", "Bearer secret!")
+    assert token_matches("secret", "Bearer secret")
+}
+
+test "bounded cursor and portable note IDs" {
+    assert pagination("since=-1") is .None
+    assert pagination("limit=0") is .None
+    assert pagination("limit=101") is .None
+    assert pagination("since=9223372036854775808") is .None
+    assert pagination("limit=25&since=2") == .Some((2i64, 25i64))
+    let part = ""
+    for _ in 0..100 { part.push("é") }
+    assert valid_id("$part/${part[0..38]}x")
+    assert !valid_id("$part/${part[0..40]}")
+    assert !valid_id("a/${part}x")
+    for id in ["", "a/", "a//b", "../a", "a/../b", "a\\b", "a\nb", "a\0b", "/a", ".private", "a:b"] {
+        assert !valid_id(id)
+    }
+}
+
+test "server CAS returns latest text, paginates and keeps deletion revisions" {
+    provide { std.sys.SystemFs, std.sys.SystemEnv } {
+        let tmp = std.r#test.TempDir.with_prefix("daymark-sync")?
+        defer std.r#test.TempDir.close_quiet(move tmp)
+        let path = "${tmp.path()}/server.sqlite"
+        initialize_server(path)?
+        let w = Write { id: "notes/test", base_rev: 0, body: "one", deleted: false, updated_at: 1 }
+        let first = push(path, [w.clone()])?
+        assert first.accepted[0].rev == 1 && first.conflicts.is_empty()
+        w.body = "different"
+        let stale = push(path, [w.clone()])?
+        assert stale.accepted.is_empty() && stale.conflicts[0].body == "one"
+        w.base_rev = 1
+        w.deleted = true
+        w.body = ""
+        let deleted = push(path, [w.clone()])?
+        assert deleted.accepted[0].rev == 2
+        let page = changes(path, 0, 1)?
+        assert page.changes.len() == 1 && page.changes[0].body == "one"
+        let next = changes(path, page.next_since, 10)?
+        assert next.changes.len() == 1 && next.changes[0].deleted && next.next_since > page.next_since
+        assert changes(path, next.next_since, 1)?.changes.is_empty()
+        assert push(path, [w.clone()])?.conflicts[0].deleted
+        w.base_rev = 2
+        w.deleted = false
+        w.body = "back"
+        assert push(path, [w.clone()])?.accepted[0].rev == 3
+    }
+}
+
+test "remote deletion saves unsent text once and a local edit during push remains pending" {
+    provide { std.sys.MemFs } {
+        let db = bsqlite.Database.open_memory_rw()?
+        defer bsqlite.Database.close(move db)
+        initialize_local(mut db, "http://localhost")?
+        let c = Change { id: "notes/a", body: "server", deleted: false, rev: 1, sync_seq: 1, updated_at: 10 }
+        assert !apply_change(mut db, c, 10)?
+        save(mut db, c.id, "edited", 11, 1)?
+        c.rev = 2
+        c.body = "in flight"
+        remember(mut db, c)?
+        assert pending(mut db, 12)?[0].body == "edited"
+        c.rev = 3
+        c.deleted = true
+        c.body = ""
+        assert apply_change(mut db, c, 13)?
+        assert !apply_change(mut db, c, 14)?
+        let writes = pending(mut db, 15)?
+        assert writes.len() == 1 && writes[0].id.starts_with("conflicts/") && writes[0].body == "edited"
+    }
+}
+
+priv layer RejectOne(error: TransportError): Remote {
+    fn request(path: str, json: str) -> str fails { TransportError } {
+        if path == "/v1/push" {
+            let writes = std.json.decode<Vec<Write>>(json) catch { _ => fail TransportError.InvalidResponse }
+            let w = writes[0]
+            if w.id == "notes/bad" { fail error }
+            let accepted = Change { id: w.id.clone(), body: w.body.clone(), deleted: false, rev: 1, sync_seq: 2, updated_at: 2 }
+            return std.json.encode<PushResult>(PushResult { accepted: [accepted], conflicts: [] })
+        }
+        if path.starts_with("/v1/changes?since=0&") {
+            let remote = Change { id: "notes/remote", body: "remote", deleted: false, rev: 1, sync_seq: 1, updated_at: 1 }
+            return std.json.encode<Page>(Page { changes: [remote], next_since: 1 })
+        }
+        std.json.encode<Page>(Page { changes: [], next_since: 1 })
+    }
+}
+
+priv fn seeded_client() -> Options needs { std.sys.Fs } fails { bsqlite.Error, std.sys.IoError } {
+    let opt = Options { command: "sync", remote: "http://localhost", home: "/home", token: "" }
+    std.sys.Fs.make_dir_all(opt.home)?
+    let db = bsqlite.Database.open_rw("/home/daymark.sqlite")?
+    defer bsqlite.Database.close(move db)
+    initialize_local(mut db, opt.remote)?
+    save(mut db, "notes/bad", "bad", 1, 0)?
+    save(mut db, "notes/good", "good", 2, 0)?
+    opt
+}
+
+test "a rejected note stays pending while other notes push and pull" {
+    for code in [400u16, 413u16] {
+        provide { std.sys.MemFs, std.sys.Clock.Fixed, RejectOne(TransportError.Status(code)) } {
+            let report = run_client(seeded_client()?)?
+            assert report.rejected.len() == 1 && report.rejected[0] == "notes/bad"
+            assert report.pushed == 1 && report.pulled == 1 && report.pending == 1
+        }
+    }
+}
+
+test "authentication, server and network failures abort the push" {
+    for code in [401u16, 500u16] {
+        provide { std.sys.MemFs, std.sys.Clock.Fixed, RejectOne(TransportError.Status(code)) } {
+            let opt = seeded_client()?
+            let aborted = try { let _ = run_client(opt)?; false } catch {
+                TransportError.Status(actual) => actual == code
+                _ => ?
+            }
+            assert aborted
+        }
+    }
+    provide { std.sys.MemFs, std.sys.Clock.Fixed, RejectOne(TransportError.Network) } {
+        let opt = seeded_client()?
+        let aborted = try { let _ = run_client(opt)?; false } catch {
+            TransportError.Network => true
+            _ => ?
+        }
+        assert aborted
+    }
+}

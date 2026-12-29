@@ -1,0 +1,110 @@
+namespace daymark_sync
+
+priv fn initialize_local(mut db: bsqlite.Database, remote: str) needs { std.sys.Fs } fails { bsqlite.Error } {
+    daymark_store.init_store(mut db, true)?
+    db.transaction_immediate(|mut tx: bsqlite.Database| {
+        let _ = tx.exec("CREATE TABLE IF NOT EXISTS sync_state(singleton INTEGER PRIMARY KEY, remote TEXT NOT NULL, cursor INTEGER NOT NULL)")?
+        let _ = tx.exec("CREATE TABLE IF NOT EXISTS sync_base(id_lower TEXT PRIMARY KEY, id TEXT NOT NULL, rev INTEGER NOT NULL, deleted INTEGER NOT NULL, body TEXT NOT NULL)")?
+        let rows = tx.query("SELECT remote FROM sync_state WHERE singleton=1")?
+        if rows.get(0) is .Some(row) {
+            if daymark_store.store_text(row, 0)? != remote { fail bsqlite.Error.Usage }
+        } else {
+            let _ = tx.exec_params("INSERT INTO sync_state(singleton,remote,cursor) VALUES(1,?,0)", [bsqlite.OwnedVal.text(remote)])?
+        }
+    })?
+}
+
+priv fn cursor(mut db: bsqlite.Database) -> i64 needs { std.sys.Fs } fails { bsqlite.Error } {
+    daymark_store.store_pragma(mut db, "SELECT cursor FROM sync_state WHERE singleton=1")?
+}
+
+priv fn pending(mut db: bsqlite.Database, now: i64) -> Vec<Write> needs { std.sys.Fs } fails { bsqlite.Error } {
+    db.transaction(|mut tx: bsqlite.Database| -> Vec<Write> {
+        let out = Vec.new<Write>()
+        let edited = tx.query("SELECT n.id,COALESCE(b.rev,0),n.body,n.updated_ms FROM notes n LEFT JOIN sync_base b ON b.id_lower=n.id_lower WHERE b.rev IS NULL OR b.deleted=1 OR b.body<>n.body OR b.id<>n.id")?
+        for row in edited.rows {
+            out.push(Write { id: daymark_store.store_text(row, 0)?, base_rev: daymark_store.store_int(row, 1)?,
+                body: daymark_store.store_text(row, 2)?, updated_at: daymark_store.store_int(row, 3)?, deleted: false })
+        }
+        let removed = tx.query("SELECT b.id,b.rev FROM sync_base b LEFT JOIN notes n ON n.id_lower=b.id_lower WHERE b.deleted=0 AND n.id IS NULL")?
+        for row in removed.rows {
+            out.push(Write { id: daymark_store.store_text(row, 0)?, base_rev: daymark_store.store_int(row, 1)?,
+                body: "", updated_at: now, deleted: true })
+        }
+        out
+    })?
+}
+
+priv fn remember(mut tx: bsqlite.Database, c: Change) needs { std.sys.Fs } fails { bsqlite.Error } {
+    let _ = tx.exec_params("INSERT INTO sync_base(id_lower,id,rev,deleted,body) VALUES(?,?,?,?,?) ON CONFLICT(id_lower) DO UPDATE SET id=excluded.id,rev=excluded.rev,deleted=excluded.deleted,body=excluded.body WHERE excluded.rev>sync_base.rev",
+        [bsqlite.OwnedVal.text(std.text.lower(c.id)), bsqlite.OwnedVal.text(c.id), .Int(c.rev), .Int(if c.deleted { 1 } else { 0 }), bsqlite.OwnedVal.text(c.body)])?
+}
+
+priv fn save(mut tx: bsqlite.Database, id: str, body: str, ms: i64, last: i64) needs { std.sys.Fs } fails { bsqlite.Error } {
+    if last == std.i64.MAX { fail bsqlite.Error.IntegerOverflow }
+    let kind = if id.starts_with("daily/") { "daily" } else if id.starts_with("projects/") { "project" } else { "note" }
+    let parts = id.split("/")
+    let title = if body.starts_with("# ") {
+        body[2..(body.find("\n") ?? body.len())].clone().trim()
+    } else { parts[parts.len() - 1].clone() }
+    let key = bsqlite.OwnedVal.text(id)
+    let text = bsqlite.OwnedVal.text(body)
+    let _ = tx.exec_params("INSERT INTO notes(id,kind,title,body,updated_ms,rev,id_lower) VALUES(?,?,?,?,?,?,?) ON CONFLICT(id) DO UPDATE SET kind=excluded.kind,title=excluded.title,body=excluded.body,updated_ms=excluded.updated_ms,rev=excluded.rev",
+        [key.clone(), bsqlite.OwnedVal.text(kind), bsqlite.OwnedVal.text(title), text.clone(), .Int(ms), .Int(last + 1), bsqlite.OwnedVal.text(std.text.lower(id))])?
+    let _ = tx.exec_params("INSERT INTO note_revisions(note_id,rev,body,saved_ms) VALUES(?,?,?,?)", [key, .Int(last + 1), text, .Int(ms)])?
+}
+
+priv fn preserve(mut tx: bsqlite.Database, id: str, body: str, now: i64) needs { std.sys.Fs } fails { bsqlite.Error } {
+    let stem = id[0..id.floor_char_boundary(std.num.min(140u64, id.len()))].clone().replace("/", "-")
+    let suffix = 0u64
+    loop {
+        let name = "conflicts/$stem-$now-$suffix"
+        let found = tx.query_params("SELECT id FROM notes WHERE id_lower=?", [bsqlite.OwnedVal.text(std.text.lower(name))])?
+        if found.is_empty() {
+            save(mut tx, name, body, now, 0)?
+            return
+        }
+        suffix += 1
+    }
+}
+
+// Re-read under the write lock. Daymark can save another edit while HTTP is in flight.
+priv fn apply_change(mut tx: bsqlite.Database, c: Change, now: i64) -> bool needs { std.sys.Fs } fails { bsqlite.Error } {
+    let key = bsqlite.OwnedVal.text(std.text.lower(c.id))
+    let base = tx.query_params("SELECT rev,deleted,body,id FROM sync_base WHERE id_lower=?", [key.clone()])?
+    if base.get(0) is .Some(row) && daymark_store.store_int(row, 0)? >= c.rev { return false }
+    let local = tx.query_params("SELECT id,body,rev FROM notes WHERE id_lower=?", [key.clone()])?
+    let conflict = false
+    let last = 0i64
+    if local.get(0) is .Some(row) {
+        let id = daymark_store.store_text(row, 0)?
+        let body = daymark_store.store_text(row, 1)?
+        if !c.deleted && body == c.body && id == c.id {
+            remember(mut tx, c)?
+            return false
+        }
+        let clean = false
+        if base.get(0) is .Some(b) {
+            clean = daymark_store.store_int(b, 1)? == 0 && daymark_store.store_text(b, 2)? == body && daymark_store.store_text(b, 3)? == id
+        }
+        if !clean {
+            preserve(mut tx, id, body, now)?
+            conflict = true
+        }
+        last = daymark_store.store_int(row, 2)?
+        if c.deleted || id != c.id {
+            let old = bsqlite.OwnedVal.text(id)
+            if !c.deleted {
+                let _ = tx.exec_params("UPDATE notes SET id_lower=NULL WHERE id=?", [old.clone()])?
+                save(mut tx, c.id, c.body, c.updated_at, last)?
+                let _ = tx.exec_params("INSERT INTO note_revisions(note_id,rev,body,saved_ms) SELECT ?,rev,body,saved_ms FROM note_revisions WHERE note_id=?", [bsqlite.OwnedVal.text(c.id), old.clone()])?
+            }
+            let _ = tx.exec_params("DELETE FROM notes WHERE id=?", [old])?
+            remember(mut tx, c)?
+            return conflict
+        }
+    }
+    if !c.deleted { save(mut tx, c.id, c.body, c.updated_at, last)? }
+    remember(mut tx, c)?
+    conflict
+}

@@ -1,0 +1,6 @@
+Package {
+    name: "daymark_store"
+    caps: [.Clock, .Fs, .Stdio]
+    deps: [Dep { name: "bsqlite", caps: [.Clock, .Fs, .Stdio] }]
+    batches: [Batch { name: "daymark_store", include: ["src_store/*.blood"] }]
+}

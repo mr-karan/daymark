@@ -1,0 +1,7 @@
+*
+!workspace.blood
+!cmd/
+!scripts/
+!src/
+!src_store/
+!src_sync/

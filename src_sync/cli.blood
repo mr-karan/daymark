@@ -1,0 +1,59 @@
+namespace daymark_sync
+
+pub fn token_matches(token: str, header: str) -> bool {
+    !token.is_empty() && std.crypto.ct_eq(header, "Bearer $token")
+}
+
+pub struct Options {
+    pub command: str
+    pub data: str = ""
+    pub home: str = ""
+    pub bind: str = "127.0.0.1:8787"
+    pub remote: str = ""
+    pub token: str
+    pub allow_unauth: bool = false
+}
+
+pub fn options(args: [str], token: str) -> Option<Options> {
+    if args.len == 0 { return .None }
+    let opt = Options { command: args[0].clone(), token: token.clone() }
+    let server = opt.command == "serve"
+    let i = 1u64
+    while i < args.len {
+        let flag = args[i]
+        i += 1
+        if server && flag == "--allow-unauth" { opt.allow_unauth = true; continue }
+        if i == args.len || args[i].is_empty() || args[i].starts_with("--") { return .None }
+        let value = args[i]
+        i += 1
+        if flag == "--token" { opt.token = value.clone() }
+        else if server && flag == "--data" { opt.data = value.clone() }
+        else if server && flag == "--bind" { opt.bind = value.clone() }
+        else if !server && flag == "--home" { opt.home = value.clone() }
+        else if !server && flag == "--remote" { opt.remote = value.clone() }
+        else { return .None }
+    }
+    if opt.token.len() > 4096 { return .None }
+    for c in std.bytes.of_str(opt.token) {
+        if c < 33 || c > 126 { return .None }
+    }
+    if server {
+        if opt.data.is_empty() || (opt.token.is_empty() && !opt.allow_unauth) { return .None }
+    } else {
+        match opt.command {
+            "push" | "pull" | "sync" | "status" => {}
+            _ => return .None
+        }
+        if opt.remote.ends_with("/") { opt.remote = opt.remote[0..opt.remote.len() - 1].clone() }
+        if opt.home.is_empty() || !opt.remote.starts_with("http://") || opt.remote.len() <= 7 ||
+            opt.remote.contains("?") || opt.remote.contains("#") || opt.remote.contains("@") { return .None }
+    }
+    .Some(opt)
+}
+
+pub service Remote {
+    fn request(path: str, json: str) -> str fails { TransportError }
+}
+
+@derive(Copy, Show)
+pub enum TransportError { Network, Status(u16), InvalidResponse }

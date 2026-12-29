@@ -1,0 +1,28 @@
+services:
+  sync:
+    build:
+      context: ../..
+      dockerfile: deploy/sync/Dockerfile
+    environment:
+      DAYMARK_SYNC_TOKEN: ${DAYMARK_SYNC_TOKEN:?Set DAYMARK_SYNC_TOKEN}
+    volumes:
+      - notes:/data
+    ports:
+      - "127.0.0.1:8787:8787"
+    restart: unless-stopped
+  caddy:
+    image: caddy:2-alpine
+    profiles: [https]
+    environment:
+      SYNC_DOMAIN: ${SYNC_DOMAIN:-localhost}
+    depends_on: [sync]
+    ports:
+      - "80:80"
+      - "443:443"
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      - certificates:/data
+    restart: unless-stopped
+volumes:
+  notes:
+  certificates:
