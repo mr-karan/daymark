@@ -201,6 +201,19 @@ test "acronyms split before a capitalized word in queries and results" {
     assert hits[0].ranges[1].start == 3 && hits[1].ranges[1].start == 4
 }
 
+test "plural acronyms stay intact and outrank unrelated word pairs" {
+    let m = fuzzy.Matcher.new(.Smart)
+    let docs = Vec.new<SearchDoc>()
+    for i in 0..10 {
+        docs.push(SearchDoc { id: "notes/noise-$i", title: "App status $i", kind: "note", body: "The app is ready. Is it approved? Apply the issue fix." })
+    }
+    docs.push(SearchDoc { id: "notes/api-upper", title: "Backend", kind: "note", body: "Public APIs documented here." })
+    docs.push(SearchDoc { id: "notes/api-lower", title: "Client", kind: "note", body: "Consuming apis cleanly." })
+    let hits = omnisearch(mut m, docs.view_of(), "APIs", 8)
+    assert hits.len() >= 2
+    assert (hits[0].id == "notes/api-upper" && hits[1].id == "notes/api-lower") || (hits[0].id == "notes/api-lower" && hits[1].id == "notes/api-upper")
+}
+
 test "palette inserts a resolvable title for a note ID with a hash" {
     let st = AppState.new(DayDate { year: 2026, month: 12, day: 29 }, "")
     st.search_docs = [SearchDoc { id: "notes/Trip #summer", title: "Trip", kind: "note", body: "" }]

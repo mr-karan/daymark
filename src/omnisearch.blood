@@ -113,9 +113,10 @@ priv fn token_start(text: str, pos: u64) -> bool {
     let prev = text.byte(pos - 1)
     if b < 'A' || b > 'Z' { return false }
     if prev >= 'a' && prev <= 'z' { return true }
-    if prev < 'A' || prev > 'Z' || pos + 1 >= text.len() { return false }
+    if prev < 'A' || prev > 'Z' || pos + 2 >= text.len() { return false }
     let next = text.byte(pos + 1)
-    next >= 'a' && next <= 'z'
+    let after = text.byte(pos + 2)
+    next >= 'a' && next <= 'z' && after >= 'a' && after <= 'z'
 }
 
 priv struct SearchTerm {
