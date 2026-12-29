@@ -30,13 +30,23 @@ priv fn editor_header(st: AppState, mut v: ui.View<Msg>, p: DaymarkPalette) {
         }
         v.row("stats", ui.Box { align: .Center, gap: 8.0 }) { mut v =>
             if daily { chip(mut v, "week", "Week ${iso_week(d).week}", p.surface_alt, p.text_muted) }
-            chip(mut v, "tasks", "${st.summary.open_tasks} open   ·   ${st.summary.done_tasks} done", p.accent_soft, p.accent)
+            if st.summary.open_tasks + st.summary.done_tasks > 0 {
+                chip(mut v, "tasks", "${st.summary.open_tasks} open   ·   ${st.summary.done_tasks} done", p.accent_soft, p.accent)
+            }
             v.space()
-            if st.editor_mode == .Read {
-                chip(mut v, "readonly", "Read-only", p.surface_alt, p.text_muted)
-            } else {
-                v.text("saved", if st.dirty_since_save { "Unsaved" } else { "Saved locally" }, label_style(mut v, p.text_muted, 12.0, ui.FACE_REGULAR))
-                v.on_click(.Save)
+            if st.editor_mode == .Edit {
+                if st.confirm_delete {
+                    v.text("warning", "Delete note and revisions?", label_style(mut v, p.danger, 12.0, ui.FACE_MEDIUM))
+                    chip(mut v, "confirm", "Delete", p.danger, p.bg)
+                    v.on_click(.ConfirmDelete)
+                    action(mut v, p, "cancel", "Cancel", .Dismiss)
+                } else if st.active_rev > 0 && !st.dirty_since_save {
+                    action(mut v, p, "delete", "Delete", .AskDelete)
+                }
+                if st.active_rev > 0 || st.dirty_since_save {
+                    v.text("saved", if st.dirty_since_save { "Unsaved" } else { "Saved" }, label_style(mut v, p.text_muted, 12.0, ui.FACE_REGULAR))
+                    v.on_click(.Save)
+                }
             }
         }
     }
@@ -358,14 +368,10 @@ priv fn draw_editor(st: AppState, mut v: ui.View<Msg>, p: DaymarkPalette) {
 }
 
 priv fn backlinks(st: AppState, mut v: ui.View<Msg>, p: DaymarkPalette) {
-    let links = Vec.new<u64>()
-    for i in 0..st.plans.len() {
-        if st.notes[i].id != st.active_note_id && st.plans[i].links.contains(st.active_note_title) { links.push(i) }
-    }
-    if links.is_empty() { return }
+    if st.backlink_indices.is_empty() { return }
     v.row("links", ui.Box { h: .Fixed(38.0), gap: 10.0, align: .Center }) { mut v =>
         v.text("label", "Backlinks", label_style(mut v, p.text_subtle, 12.0, ui.FACE_MEDIUM))
-        for i in links {
+        for i in st.backlink_indices {
             chip(mut v, "n$i", st.notes[i].title, p.surface_alt, p.wikilink)
             v.on_click(.Open(st.notes[i].id.clone()))
         }

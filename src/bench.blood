@@ -189,6 +189,22 @@ priv fn bench_planner(today: DayDate) -> AppState {
     planner
 }
 
+priv fn bench_links(today: DayDate) -> AppState {
+    let vault = AppState.new(today, "# River Guide 0")
+    for i in 0..500 {
+        let next = (i + 1) % 500
+        let other = (i + 2) % 500
+        let body = "[[River Guide $next#Map|guide]] and [[River Guide $other#^dock]]"
+        cache_note(mut vault, StoredNote {
+            id: if i == 0 { note_id(today) } else { "notes/$i" },
+            kind: if i == 0 { "daily" } else { "note" },
+            title: "River Guide $i", body, rev: 1, updated_ms: 1
+        }, .None)
+    }
+    sync_derived(mut vault)
+    vault
+}
+
 priv fn bench_cards(today: DayDate) -> AppState {
     let grid = AppState.new(today, "")
     grid.main_view = .Cards
@@ -223,6 +239,8 @@ priv fn run_bench(runs: u64) -> u8 needs { std.sys.Stdio, std.sys.Fs, std.sys.En
     let reader = Vec.new<Sample>()
     let cards = Vec.new<Sample>()
     let grid = bench_cards(st.today)
+    let vault = bench_links(st.today)
+    let linked = Vec.new<Sample>()
     for _ in 0..runs {
         edits.push(bench_edit(mut st))
         markdown.push(bench_markdown(lines.view_of()))
@@ -236,6 +254,9 @@ priv fn run_bench(runs: u64) -> u8 needs { std.sys.Stdio, std.sys.Fs, std.sys.En
             if batch { batched.push(result) } else { store.push(result) }
         }
         redraw.push(bench_scene(st))
+        let frame = bench_scene(vault)
+        if vault.backlink_indices.len() != 2 { frame.errors += 1 }
+        linked.push(frame)
         let _ = set_editor_mode(mut st, .Read)
         reader.push(bench_scene(st))
         planner.main_view = .Tasks
@@ -257,6 +278,7 @@ priv fn run_bench(runs: u64) -> u8 needs { std.sys.Stdio, std.sys.Fs, std.sys.En
     errors += report_bench("batch_fts_500", batched.view_of())
     errors += report_bench("mcp_tool_roundtrip", agent.view_of())
     errors += report_bench("ui_scene_redraw", redraw.view_of())
+    errors += report_bench("linked_500_redraw", linked.view_of())
     errors += report_bench("reader_scene_redraw", reader.view_of())
     errors += report_bench("tasks_scene_redraw", tasks.view_of())
     errors += report_bench("board_scene_redraw", board.view_of())

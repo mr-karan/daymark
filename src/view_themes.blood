@@ -7,7 +7,7 @@ priv fn theme_picker(st: AppState, mut v: ui.View<Msg>, p: DaymarkPalette) {
             for i in 0..st.themes.len() {
                 let theme = st.themes[i]
                 let colors = theme.colors
-                let selected = i == st.theme_idx
+                let selected = i == st.theme_choice
                 let border = if selected { p.accent } else { p.border }
                 v.col_ix(i, ui.Box {
                     h: .Fixed(98.0), gap: 12.0, pad: ui.Insets.all(14.0),
@@ -38,5 +38,5 @@ priv fn capture_field(st: AppState, mut v: ui.View<Msg>, p: DaymarkPalette) {
     v.field("query", "Add a task to Today", st.capture_text, ui.FieldSpec { style, h: .Fixed(44.0) }) { move text => .CaptureText(move text) }
     v.on_key(.Enter, ui.Mods {}, .SubmitCapture)
     v.on_key(.Escape, ui.Mods {}, .Dismiss)
-    v.text("help", "↩  Add to Today        esc  Cancel", label_style(mut v, p.text_muted, 12.0, ui.FACE_MEDIUM))
+    primary(mut v, p, "Add", .SubmitCapture)
 }

@@ -129,7 +129,7 @@ test "demo seeds an empty workspace once and preserves edits" {
         defer WorkspaceStore.close(move s)
         s.seed_demo_workspace("2026-12-28", "2026-12-27", "2026-12-29", 50)?
         let notes = s.list_notes(.None)?
-        assert notes.len() == 5 && notes[0].id == "daily/2026-12-28"
+        assert notes.len() == 5 && notes[0].id == "daily/2026-12-28" && notes[1].id == "daily/2026-12-29"
         assert notes[0].open_tasks > 0 && notes[0].done_tasks > 0
         assert s.list_notes(.Some("daily"))?.len() == 3
         let _ = s.save_note("daily/2026-12-28", "daily", "Today", "My own plan", 60)?
@@ -397,5 +397,151 @@ test "v3 upgrade keeps Markdown, history and FTS and adds durable card metadata 
         db.toggle_pin("Stream")?
         db.toggle_archive("Stream")?
         assert db.get_note("Stream")? is .Some(clear) && !clear.pinned && !clear.archived
+    }
+}
+
+test "assets survive Markdown round trips without following symlinks or replacing other images" {
+    provide { std.sys.SystemFs, std.sys.SystemEnv } {
+        let tmp = std.r#test.TempDir.with_prefix("daymark-assets")?
+        defer std.r#test.TempDir.close_quiet(move tmp)
+        let d = tmp.path()
+        let db = WorkspaceStore.open("$d/daymark.sqlite")?
+        defer WorkspaceStore.close(move db)
+        std.sys.Fs.make_dir_all("$d/md/assets/maps")?
+        std.sys.write_text("$d/md/assets/maps/a.png", "png")?
+        std.sys.write_text("$d/md/Map.md", "Here is ![Map](maps/a.png) and ![[assets/maps/a.png]].")?
+        assert db.import_markdown_dir("$d/md", 1)? == 1
+        assert db.export_markdown_dir("$d/out")? == 1
+        assert std.sys.Fs.read_text("$d/out/assets/maps/a.png")? == "png"
+        std.sys.write_text("$d/md/assets/maps/a.png", "other")?
+        let conflict = db.import_markdown_report("$d/md", 2)?
+        assert conflict.notes == 1 && conflict.skipped_assets[0] == "maps/a.png"
+        assert std.sys.Fs.read_text("$d/assets/maps/a.png")? == "png"
+        std.sys.write_text("$d/assets/maps/a.png", "new")?
+        assert db.export_markdown_dir("$d/out")? == 1
+        assert std.sys.Fs.read_text("$d/out/assets/maps/a.png")? == "new"
+        std.sys.write_text("$d/out/private.png", "private")?
+        std.sys.Fs.symlink("$d/out", "$d/md/assets/escape")?
+        std.sys.Fs.symlink("$d/out/private.png", "$d/md/assets/link.png")?
+        std.sys.write_text("$d/md/assets/large.png", std.text.repeat("x", MAX_IMAGE_BYTES + 1))?
+        std.sys.write_text("$d/md/Map.md", "![[escape/private.png]] ![[link.png]] ![[large.png]]")?
+        let unsafe = db.import_markdown_report("$d/md", 3)?
+        assert unsafe.notes == 1 && unsafe.skipped_assets.len() == 3
+        assert !std.sys.Fs.exists("$d/assets/escape/private.png")?
+        assert !std.sys.Fs.exists("$d/assets/link.png")? && !std.sys.Fs.exists("$d/assets/large.png")?
+        assert db.get_note("Map")? is .Some(n) && n.body.contains("large.png")
+    }
+}
+
+test "Markdown keeps notes and valid images alongside unsafe links and code examples" {
+    provide { std.sys.SystemFs, std.sys.SystemEnv } {
+        let tmp = std.r#test.TempDir.with_prefix("daymark-images")?
+        defer std.r#test.TempDir.close_quiet(move tmp)
+        let d = tmp.path()
+        let db = WorkspaceStore.open("$d/daymark.sqlite")?
+        defer WorkspaceStore.close(move db)
+        std.sys.Fs.make_dir_all("$d/md/daily")?
+        std.sys.Fs.make_dir_all("$d/md/assets")?
+        std.sys.write_text("$d/md/assets/a.png", "unsafe")?
+        std.sys.write_text("$d/md/assets/good.png", "good")?
+        std.sys.write_text("$d/md/assets/example.png", "code")?
+        let body = "![x](../assets/a.png) ![x](/tmp/a.png)\n`![x](../y.png)` ``![[example.png]]`` ![ok](good.png)\n```md\n![[example.png]]\n```\n~~~\n![x](example.png)\n~~~"
+        std.sys.write_text("$d/md/daily/2026-12-29.md", body)?
+        std.sys.write_text("$d/md/After.md", "second note")?
+        let imported = db.import_markdown_report("$d/md", 1)?
+        assert imported.notes == 2 && imported.skipped_assets.len() == 2
+        assert imported.skipped_assets[0] == "../assets/a.png" && imported.skipped_assets[1] == "/tmp/a.png"
+        assert !std.sys.Fs.exists("$d/assets/a.png")? && !std.sys.Fs.exists("$d/assets/example.png")?
+        assert std.sys.Fs.read_text("$d/assets/good.png")? == "good"
+        std.sys.write_text("$d/assets/example.png", "code")?
+        let exported = db.export_markdown_report("$d/out")?
+        assert exported.notes == 2 && exported.skipped_assets.len() == 2
+        assert std.sys.Fs.read_text("$d/out/daily/2026-12-29.md")? == body
+        assert std.sys.Fs.read_text("$d/out/After.md")? == "second note"
+        assert std.sys.Fs.read_text("$d/out/assets/good.png")? == "good"
+        assert !std.sys.Fs.exists("$d/out/assets/example.png")? && !std.sys.Fs.exists("$d/out/assets/a.png")?
+        std.sys.Fs.make_dir_all("$d/conflict/assets")?
+        std.sys.write_text("$d/conflict/assets/good.png", "unrelated")?
+        let conflict = db.export_markdown_report("$d/conflict")?
+        assert conflict.notes == 2 && conflict.skipped_assets.len() == 3
+        assert std.sys.Fs.read_text("$d/conflict/assets/good.png")? == "unrelated"
+        std.sys.Fs.make_dir_all("$d/linked/assets")?
+        std.sys.Fs.symlink("$d/assets/example.png", "$d/linked/assets/good.png")?
+        let linked = db.export_markdown_report("$d/linked")?
+        assert linked.notes == 2 && linked.skipped_assets.len() == 3
+        assert std.sys.Fs.read_text("$d/assets/example.png")? == "code"
+        assert std.sys.Fs.read_text("$d/linked/assets/good.png")? == "code"
+    }
+}
+
+test "IDs and screenshot names reject invisible characters and ambiguous segments" {
+    for bad in [" x.png", "file\u{7f}.png", "map\u{202e}.png", "x\u{2066}.png"] {
+        assert !screenshot_name(bad)
+        assert (try daymark_store.validate_new_note_id("notes/$bad")) is .Err(.Usage)
+    }
+    for id in ["notes /a", "notes/a.", "notes./a", "a/ b"] {
+        assert (try daymark_store.validate_new_note_id(id)) is .Err(.Usage)
+    }
+}
+
+test "legacy trailing dots remain editable and exportable but cannot be created or renamed to" {
+    provide { std.sys.SystemFs, std.sys.SystemEnv } {
+        let tmp = std.r#test.TempDir.with_prefix("daymark-legacy")?
+        defer std.r#test.TempDir.close_quiet(move tmp)
+        let db = WorkspaceStore.open_memory()?
+        defer WorkspaceStore.close(move db)
+        let id = "notes/Acme Inc."
+        assert (try db.save_note(id, "note", "Acme", "first", 1)) is .Err(.Usage)
+        let seed = "INSERT INTO notes(id,kind,title,body,updated_ms,rev,id_lower) VALUES('notes/Acme Inc.','note','Acme','first',1,1,'notes/acme inc.')"
+        let _ = db.db.exec(seed)?
+        let saved = db.save_note_cas(id, "note", "Acme", "edited", 2, .Some(1))?
+        let patched = db.patch_note_line(id, 0, "edited", "patched", 3, .Some(saved.rev))?
+        let dir = tmp.path()
+        let _ = db.export_markdown_dir(dir)?
+        assert std.sys.Fs.read_text("$dir/notes/Acme Inc..md")? == "patched"
+        let _ = db.rename_note(id, "notes/Acme", .None, 4, .Some(patched.rev))?
+        assert db.get_note("notes/Acme")? is .Some(n) && n.body == "patched"
+        let refused: Option<RenameResult> = try db.rename_note("notes/Acme", id, .None, 5)
+        assert refused.is_none() && db.get_note(id)?.is_none()
+        let _ = db.db.exec(seed)?
+        assert db.delete_note(id, .Some(1))? == 1 && db.get_note(id)?.is_none()
+    }
+}
+
+test "export and import round-trip legacy trailing-dot notes and ignore stray backticks" {
+    provide { std.sys.SystemFs, std.sys.SystemEnv } {
+        let tmp = std.r#test.TempDir.with_prefix("daymark-legacy-rt")?
+        defer std.r#test.TempDir.close_quiet(move tmp)
+        let d = tmp.path()
+        std.sys.Fs.make_dir_all("$d/src")?
+        std.sys.Fs.make_dir_all("$d/dst")?
+        std.sys.Fs.make_dir_all("$d/bt-home")?
+        let src = WorkspaceStore.open("$d/src/daymark.sqlite")?
+        defer WorkspaceStore.close(move src)
+        let _ = src.db.exec("INSERT INTO notes(id,kind,title,body,updated_ms,rev,id_lower) VALUES('notes/Acme Inc.','note','Acme','legacy body',1,1,'notes/acme inc.')")?
+        let _ = src.save_note("notes/fine", "note", "Fine", "fine body", 2)?
+        let exported = src.export_markdown_report("$d/md")?
+        assert exported.notes == 2
+        let dst = WorkspaceStore.open("$d/dst/daymark.sqlite")?
+        defer WorkspaceStore.close(move dst)
+        let imported = dst.import_markdown_report("$d/md", 3)?
+        assert imported.notes == 2
+        assert dst.get_note("notes/Acme Inc.")? is .Some(n) && n.body == "legacy body"
+        assert dst.get_note("notes/fine")? is .Some(n) && n.body == "fine body"
+        assert (try dst.save_note("notes/Other Inc.", "note", "Other", "blocked", 4)) is .Err(.Usage)
+
+        std.sys.Fs.make_dir_all("$d/bt/assets")?
+        std.sys.write_text("$d/bt/assets/p.png", "png-data")?
+        std.sys.write_text("$d/bt/assets/y.png", "ignored")?
+        std.sys.write_text("$d/bt/note.md", "Press the ` key:\n![shot](p.png)\n`![x](../y.png)`")?
+        let bt_in = WorkspaceStore.open("$d/bt-home/daymark.sqlite")?
+        defer WorkspaceStore.close(move bt_in)
+        let rep = bt_in.import_markdown_report("$d/bt", 5)?
+        assert rep.notes == 1 && rep.skipped_assets.is_empty()
+        assert std.sys.Fs.read_text("$d/bt-home/assets/p.png")? == "png-data"
+        assert !std.sys.Fs.exists("$d/bt-home/assets/y.png")?
+        let bt_out = bt_in.export_markdown_report("$d/bt-export")?
+        assert bt_out.notes == 1 && bt_out.skipped_assets.is_empty()
+        assert std.sys.Fs.read_text("$d/bt-export/assets/p.png")? == "png-data"
     }
 }

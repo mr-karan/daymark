@@ -160,11 +160,17 @@ priv fn people(st: AppState, mut v: ui.View<Msg>, p: DaymarkPalette) {
     v.row("browser", ui.Box { h: .Fill, gap: 22.0 }) { mut v =>
         v.scroll("names", ui.Box { w: .Fixed(204.0), h: .Fill, gap: 6.0 }) { mut v =>
             action(mut v, p, "reset", "All references", .Person(""))
-            for name in counts.keys_view() {
-                let color = if name.starts_with("@") { p.mention } else { p.tag }
-                let n = counts.get_cloned(name) ?? 0u64
-                chip(mut v, name, "$name   $n", if st.person == name { p.accent_soft } else { p.surface }, color)
-                v.on_click(.Person(name.clone()))
+            for prefix in ["@", "#"] {
+                let label = if prefix == "@" { "People" } else { "Tags" }
+                let color = if prefix == "@" { p.mention } else { p.tag }
+                let first = true
+                for name in counts.keys_view() {
+                    if !name.starts_with(prefix) { continue }
+                    if first { v.text(label, label, label_style(mut v, p.text_muted, 13.0, ui.FACE_SEMIBOLD)); first = false }
+                    let n = counts.get_cloned(name) ?? 0u64
+                    chip(mut v, name, "$name   $n", if st.person == name { p.accent_soft } else { p.surface }, color)
+                    v.on_click(.Person(name.clone()))
+                }
             }
         }
         v.scroll("results", ui.Box { h: .Fill, gap: 8.0 }) { mut v =>
@@ -311,7 +317,7 @@ priv fn board(st: AppState, mut v: ui.View<Msg>, p: DaymarkPalette) {
 
 priv fn draw_planner(st: AppState, mut v: ui.View<Msg>, p: DaymarkPalette) {
     let title = match st.main_view {
-        .Tasks => "Open Tasks"
+        .Tasks => "Tasks"
         .Review => "Weekly Review"
         .People => "People & Tags"
         .Board => "Project Board"

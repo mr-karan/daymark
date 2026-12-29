@@ -30,6 +30,11 @@ test "CLI separates headless options from file commands and rejects invalid valu
     assert o.theme == "light" && o.frames == 3 && o.headless && o.overlay == .Search
     assert parse_options(["--bench"]) is .Some(b) && b.command is .Bench(7)
     assert parse_options(["--backup"]).is_none()
+    assert parse_options(["--home", "-h"]).is_none()
+    assert parse_options(["--palette", "-draft", "--find", "-todo"]) is .Some(q) && q.palette_init == "-draft" && q.find_init == "-todo"
+    assert parse_options(["--palette", "--read"]) is .Some(r) && r.read_mode && r.palette_init.is_empty()
+    assert parse_options(["--import-md", "notes", "--export-md", "out"]).is_none()
+    assert parse_options(["--headless-render", "out", "doctor"]).is_none()
     assert parse_options(["--frames", "0"]).is_none()
     assert parse_options(["--theme", "purple"]) is .Some(custom) && custom.theme == "purple"
 }
@@ -213,7 +218,8 @@ test "rename effect, outline jump, back/forward history, prefs, and stats persis
         let _ = reduce(mut st, .RenameText("projects/renamed"))
         let ren = reduce(mut st, .SubmitRename)
         let _ = handle_effect(mut db, mut st, move ren, home, 5)?
-        assert st.active_note_id == "projects/renamed" && st.status_msg.contains("1 links updated")
+        assert st.active_note_id == "projects/renamed" && st.active_note_title == "Second"
+        assert st.nav_back.len() == 1 && st.nav_back[0].0 == "notes/first"
         st.sidebar_open = false
         st.sidebar_w = 264.0
         st.live_preview = false
@@ -227,5 +233,126 @@ test "rename effect, outline jump, back/forward history, prefs, and stats persis
         assert write_session_stats(home, stats)
         let raw = std.sys.Fs.read_text("$home/stats.txt")?
         assert raw.contains("first_frame_us=120") && raw.contains("avg_step_us=200")
+    }
+}
+
+test "missing notes, date order, and confirmed deletion respect the active revision" {
+    provide { std.sys.MemFs } {
+        let db = WorkspaceStore.open_memory()?
+        defer WorkspaceStore.close(move db)
+        let st = sample_state()
+        open_note(mut db, mut st, "notes/EmptyTest")?
+        assert st.active_note_kind == "note" && st.active_note_title == "EmptyTest"
+        let _ = db.save_note("daily/2026-12-30", "daily", "30", "later", 1)?
+        let _ = db.save_note("daily/2026-12-29", "daily", "29", "earlier", 2)?
+        assert db.list_notes(.Some("daily"))?[0].title == "30"
+        open_note(mut db, mut st, "daily/2026-12-29")?
+        assert reduce(mut st, .ConfirmDelete) is .None
+        assert reduce(mut st, .AskDelete) is .None && st.confirm_delete
+        let _ = reduce(mut st, .Dismiss)
+        assert reduce(mut st, .ConfirmDelete) is .None
+        let _ = reduce(mut st, .AskDelete)
+        let effect = reduce(mut st, .ConfirmDelete)
+        assert handle_effect(mut db, mut st, move effect, "", 3)?
+        assert db.get_note("daily/2026-12-29")?.is_none()
+    }
+}
+
+test "offline state and refused controls leave the workspace untouched" {
+    provide { std.sys.MemFs, std.sys.SystemEnv, std.sys.Clock.Fixed, ui.WindowHost } {
+        provide { std.sys.Stdio.Capture } {
+            assert workspace(Options { command: .Ctl, control: ["state"], home: "missing" })? == 0
+            assert std.bytes.to_str(std.sys.Stdio.Capture.stdout_bytes().view_of())? == "{\"status\":\"offline\"}\n"
+            assert std.sys.Stdio.Capture.stderr_bytes().is_empty()
+        }
+        provide { std.sys.Stdio.Capture } {
+            assert workspace(Options { command: .Ctl, control: ["screenshot", "../file.png"], home: "missing" })? == 1
+            assert std.sys.Stdio.Capture.stdout_bytes().is_empty()
+            assert std.bytes.to_str(std.sys.Stdio.Capture.stderr_bytes().view_of())?.contains("\"status\":\"error\"")
+            assert (try workspace(Options { command: .Ctl, control: ["send", "unknown"], home: "missing" })) is .Err(.Usage)
+        }
+        assert !std.sys.Fs.exists("missing")?
+    }
+}
+
+test "read mode toggles a saved checkbox and rejects a stale task" {
+    provide { std.sys.MemFs } {
+        let db = WorkspaceStore.open_memory()?
+        defer WorkspaceStore.close(move db)
+        let st = sample_state()
+        let _ = db.save_note("notes/a", "note", "A", "- [ ] Task", 1)?
+        load_notes(mut db, mut st)?
+        open_note(mut db, mut st, "notes/a")?
+        let _ = reduce(mut st, .SetEditorMode(.Read))
+        let toggle = reduce(mut st, .Task("notes/a", 0, .Toggle))
+        assert handle_effect(mut db, mut st, move toggle, "", 2)?
+        assert st.editor_mode == .Read && st.editor.to_text() == "- [x] Task"
+        let _ = db.save_note("notes/a", "note", "A", "- [ ] Another task", 3)?
+        assert (try handle_effect(mut db, mut st, .Task("notes/a", 0, .Toggle), "", 4)) is .Err(.Mismatch)
+        assert db.get_note("notes/a")? is .Some(n) && n.body == "- [ ] Another task"
+    }
+}
+
+test "empty palette includes recent projects ahead of older daily notes" {
+    provide { std.sys.MemFs } {
+        let db = WorkspaceStore.open_memory()?
+        defer WorkspaceStore.close(move db)
+        let st = sample_state()
+        for i in 10..20 {
+            let _ = db.save_note("daily/2026-12-$i", "daily", "$i", "", 30 - i.to_i64())?
+        }
+        let _ = db.save_note("projects/atlas", "project", "Atlas", "edited", 31)?
+        load_notes(mut db, mut st)?
+        let _ = reduce(mut st, .Palette)
+        assert st.palette_results.len() == 8 && st.palette_results[0].id == "projects/atlas"
+        assert db.list_notes(.None)?[0].id == "projects/atlas"
+        assert db.list_notes(.Some("daily"))?[0].title == "19"
+        assert st.notes[st.daily_indices[0]].title == "19"
+    }
+}
+
+test "deleting a revisited note removes all its visits from both navigation stacks" {
+    provide { std.sys.MemFs } {
+        let db = WorkspaceStore.open_memory()?
+        defer WorkspaceStore.close(move db)
+        let st = sample_state()
+        for id in ["A", "B", "C"] { let _ = db.save_note(id, "note", id, id, 1)? }
+        load_notes(mut db, mut st)?
+        open_note(mut db, mut st, "A")?
+        st.nav_back.clear()
+        for id in ["B", "A", "C", "A"] { open_note(mut db, mut st, id)? }
+        for _ in 0..2 {
+            let back = reduce(mut st, .NavBack)
+            let _ = handle_effect(mut db, mut st, move back, "", 2)?
+        }
+        assert st.active_note_id == "A"
+        let _ = reduce(mut st, .AskDelete)
+        let del = reduce(mut st, .ConfirmDelete)
+        let _ = handle_effect(mut db, mut st, move del, "", 3)?
+        assert st.active_note_id == "B" && reduce(mut st, .NavBack) is .None
+        let fwd = reduce(mut st, .NavForward)
+        let _ = handle_effect(mut db, mut st, move fwd, "", 4)?
+        assert st.active_note_id == "C" && reduce(mut st, .NavForward) is .None
+        assert db.get_note("A")?.is_none()
+    }
+}
+
+test "backlinks follow fragments aliases and paths across navigation and external edits" {
+    provide { std.sys.MemFs } {
+        let db = WorkspaceStore.open_memory()?
+        defer WorkspaceStore.close(move db)
+        let st = sample_state()
+        let _ = db.save_note("projects/map", "project", "Atlas", "[[Other]]", 1)?
+        let _ = db.save_note("notes/other", "note", "Other", "[[Atlas#Heading]]", 2)?
+        let _ = db.save_note("notes/block", "note", "Block", "[[Atlas#^dock]]", 3)?
+        let _ = db.save_note("notes/alias", "note", "Alias", "[[Atlas|guide]]", 4)?
+        let _ = db.save_note("notes/path", "note", "Path", "[[projects/map]]", 5)?
+        load_notes(mut db, mut st)?
+        open_note(mut db, mut st, "projects/map")?
+        assert st.backlink_indices.len() == 4
+        open_note(mut db, mut st, "notes/other")?
+        assert st.backlink_indices.len() == 1 && st.notes[st.backlink_indices[0]].id == "projects/map"
+        let _ = db.save_note("projects/map", "project", "Atlas", "removed", 6)?
+        assert refresh_external(mut db, mut st)? && st.backlink_indices.is_empty()
     }
 }

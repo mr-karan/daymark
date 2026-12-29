@@ -13,11 +13,7 @@ priv struct Control {
 
 priv fn screenshot_name(name: str) -> bool {
     if name.len() <= 4 || name.len() > 128 || !name.ends_with(".png") || name.starts_with(".") { return false }
-    for i in 0..name.len() {
-        let c = name.byte(i)
-        if c < 32 || c == '/' || c == '\\' { return false }
-    }
-    true
+    !name.contains("/") && (try daymark_store.validate_new_note_id(name)) is .Ok(_)
 }
 
 priv fn screenshot_target(home: str, payload: str) -> str needs { std.sys.Fs } fails { bsqlite.Error } {
@@ -53,10 +49,12 @@ priv fn parse_control(cmd: str, payload: str) -> Control fails { bsqlite.Error }
     c
 }
 
+priv const SCREENSHOT_ERROR: str = r#"{"status":"error","message":"Use a new .png filename in the workspace screenshots directory"}"#
+
 priv fn queue_control(mut db: WorkspaceStore, home: str, cmd: str, payload: str, wait_ms: u64) -> str needs { std.sys.Clock, std.sys.Fs } fails { bsqlite.Error } {
     if cmd == "screenshot" {
         if (try screenshot_target(home, payload)) is .Err(_) {
-            return r#"{"status":"error","message":"Use a new .png filename in the workspace screenshots directory"}"#
+            return SCREENSHOT_ERROR
         }
     } else {
         let c = parse_control(cmd, payload)?
@@ -81,12 +79,12 @@ priv fn state_json(mut db: WorkspaceStore) -> str needs { std.sys.Fs } fails { b
     r#"{"status":"offline"}"#
 }
 
-priv fn ctl(mut db: WorkspaceStore, home: str, args: [str]) -> str needs { std.sys.Clock, std.sys.Fs } fails { bsqlite.Error } {
-    if args.len == 1 && args[0] == "state" { return state_json(mut db)? }
+priv fn parse_ctl(args: [str]) -> (str, str) fails { bsqlite.Error } {
+    if args.len == 1 && args[0] == "state" { return ("state", "{}") }
     if args.len < 2 || args.len > 3 { fail bsqlite.Error.Usage }
     if args[0] == "send" {
         let payload = if args.len == 3 { args[2].clone() } else { "{}" }
-        return queue_control(mut db, home, args[1], payload, 1500)?
+        return (args[1].clone(), payload)
     }
     if args.len != 2 { fail bsqlite.Error.Usage }
     let value = args[1]
@@ -98,5 +96,5 @@ priv fn ctl(mut db: WorkspaceStore, home: str, args: [str]) -> str needs { std.s
         "screenshot" => ("screenshot", Control { path: value.clone() })
         _ => fail bsqlite.Error.Usage
     }
-    queue_control(mut db, home, cmd, std.json.encode<Control>(c), 1500)?
+    (cmd, std.json.encode<Control>(c))
 }

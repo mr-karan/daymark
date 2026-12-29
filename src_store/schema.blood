@@ -93,3 +93,18 @@ pub fn validate_note_id(id: str) fails { bsqlite.Error } {
     }
     if start || seg_len > 200 { fail bsqlite.Error.Usage }
 }
+
+pub fn validate_new_note_id(id: str) fails { bsqlite.Error } {
+    validate_note_id(id)?
+    for i in 0..id.len() {
+        let c = id.byte(i)
+        if c == 0xe2 && i + 2 < id.len() {
+            let mid = id.byte(i + 1)
+            let end = id.byte(i + 2)
+            if (mid == 0x80 && end >= 0xaa && end <= 0xae) ||
+                (mid == 0x81 && end >= 0xa6 && end <= 0xa9) { fail bsqlite.Error.Usage }
+        }
+        if (c == '.' || c == ' ') && (i + 1 == id.len() || id.byte(i + 1) == '/') { fail bsqlite.Error.Usage }
+        if c == 127 || (c == ' ' && i > 0 && id.byte(i - 1) == '/') { fail bsqlite.Error.Usage }
+    }
+}

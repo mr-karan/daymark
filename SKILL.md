@@ -71,7 +71,7 @@ Call `prompts/get` with `daily_briefing`, `weekly_review`, `triage_inbox`, or `p
 ## Recommended Editing Workflow
 
 1. Call `daymark_note_read` (or `daymark_note_outline` for large notes) to get the current `rev` and exact lines.
-2. Prefer `daymark_note_patch` for targeted line edits with `expect` and `expected_rev`. A stale guard fails safely without modifying the note.
+2. Prefer `daymark_note_patch` for targeted line edits with `expect` and `expected_rev`. Pass the full current line in `expect`. Daymark trims both ends before comparing. Blank input returns `Error.Usage` and a changed line returns `Error.Mismatch`.
 3. Prefer `daymark_note_rename` over delete + write so all `[[wikilinks]]` (including `#heading`, `#^block`, and `|alias`) and revision history stay intact.
 4. Screenshot names passed to `daymark_ui_control` (`cmd: "screenshot"`) must be new, non-hidden `.png` filenames inside `<workspace>/screenshots/`.
 5. Daily note IDs use canonical lowercase `daily/YYYY-MM-DD`; path segments must stay `<= 200` bytes and total IDs `<= 240` bytes.

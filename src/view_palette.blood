@@ -62,24 +62,31 @@ priv fn picker(st: AppState, mut v: ui.View<Msg>, p: DaymarkPalette) {
     v.text("help", help, label_style(mut v, p.text_muted, 12.0, ui.FACE_MEDIUM))
 }
 
+priv fn primary(mut v: ui.View<Msg>, p: DaymarkPalette, label: str, move msg: Msg) {
+    chip(mut v, "submit", label, p.accent, p.bg)
+    v.on_click(move msg)
+}
+
 priv fn history(st: AppState, mut v: ui.View<Msg>, p: DaymarkPalette) {
     v.row("columns", ui.Box { h: .Fill, gap: 18.0 }) { mut v =>
-        v.scroll("versions", ui.Box { w: .Fixed(128.0), h: .Fill, gap: 6.0 }) { mut v =>
+        v.scroll("versions", ui.Box { w: .Fixed(182.0), h: .Fill, gap: 6.0 }) { mut v =>
             for i in 0..st.revisions.len() {
                 let r = st.revisions[i]
-                chip(mut v, "r$i", "Revision ${r.rev}", if i == st.selected_rev_idx { p.accent_soft } else { p.surface_alt }, p.text)
+                let date = format_iso(from_epoch_ms(r.saved_ms))
+                let stamp = format_min_hhmm(((r.saved_ms / 60000) % 1440).to_u16())
+                chip(mut v, "r$i", "$date $stamp UTC", if i == st.selected_rev_idx { p.accent_soft } else { p.surface_alt }, p.text)
                 v.on_click(.Revision(i))
             }
         }
         v.scroll("patch", ui.Box.fill()) { mut v =>
             let label = if st.revisions.is_empty() { "No saved revisions" }
-                else if st.can_restore { "Selected revision compared with the current note" }
+                else if st.can_restore { "Revision ${st.revisions[st.selected_rev_idx].rev} → current" }
                 else if st.revisions.len() == 1 { "Initial revision" } else { "Changes in the current revision" }
             v.text("label", label, label_style(mut v, p.text_muted, 14.0, ui.FACE_REGULAR))
             draw_patch(mut v, p, st.rev_diff_text)
         }
     }
-    if st.editor_mode == .Edit && st.can_restore { action(mut v, p, "restore", "Restore revision", .Restore) }
+    if st.editor_mode == .Edit && st.can_restore { primary(mut v, p, "Restore", .Restore) }
 }
 
 priv fn rename_field(st: AppState, mut v: ui.View<Msg>, p: DaymarkPalette) {
@@ -87,10 +94,10 @@ priv fn rename_field(st: AppState, mut v: ui.View<Msg>, p: DaymarkPalette) {
         bg: .Some(p.bg), color: .Some(p.text), caret_ink: .Some(p.accent), radius: 8.0,
         border: .Some(p.accent), border_w: 1.0, font: ui.Font.sized(16.0, ui.FACE_REGULAR)
     })
-    v.field("query", "New note path (e.g. notes/Map)", st.rename_text, ui.FieldSpec { style, h: .Fixed(44.0) }) { move text => .RenameText(move text) }
+    v.field("query", "Note name", st.rename_text, ui.FieldSpec { style, h: .Fixed(44.0) }) { move text => .RenameText(move text) }
     v.on_key(.Enter, ui.Mods {}, .SubmitRename)
     v.on_key(.Escape, ui.Mods {}, .Dismiss)
-    v.text("help", "↩  Rename and rewrite [[wikilinks]]        esc  Cancel", label_style(mut v, p.text_muted, 12.0, ui.FACE_MEDIUM))
+    primary(mut v, p, "Rename", .SubmitRename)
 }
 
 priv fn draw_overlay(st: AppState, mut v: ui.View<Msg>, p: DaymarkPalette) {
@@ -114,9 +121,17 @@ priv fn draw_overlay(st: AppState, mut v: ui.View<Msg>, p: DaymarkPalette) {
         _ => "Revision history"
     }
     v.col("overlay", ui.Box { h: .Fill, align: .Center, justify: .Center, style: scrim }) { mut v =>
+        v.on_click(.Dismiss)
         v.key(.Escape, ui.Mods {}, .Dismiss)
+        if st.overlay is .Themes | .Revisions {
+            v.key(.Up, ui.Mods {}, .Edit(.Up, false))
+            v.key(.Down, ui.Mods {}, .Edit(.Down, false))
+            if st.overlay == .Themes { v.key(.Enter, ui.Mods {}, .Edit(.Enter, false)) }
+            else if st.editor_mode == .Edit && st.can_restore { v.key(.Enter, ui.Mods {}, .Restore) }
+        }
         let panel = v.style(ui.Style { radius: 16.0, bg: .Some(p.surface), border_w: 1.0, border: .Some(p.border), clip_children: true })
         v.col("panel", ui.Box { w: .Fixed(width), h: .Fixed(height), pad: ui.Insets.all(20.0), gap: 14.0, style: panel }) { mut v =>
+            v.on_click(.PanelClick)
             v.row("heading", ui.Box { align: .Center, gap: 8.0 }) { mut v =>
                 v.text("title", title, label_style(mut v, p.heading, 20.0, ui.FACE_SEMIBOLD))
                 v.space()

@@ -34,6 +34,7 @@ priv fn load_notes(mut db: WorkspaceStore, mut st: AppState) needs { std.sys.Fs 
     for note in move notes {
         cache_note(mut st, move note, .None)
     }
+    sync_note_indexes(mut st)
     if !st.board_filter.project.is_empty() {
         let found = for note in st.notes {
             if note.kind == "project" && note.id == st.board_filter.project { break true }
@@ -57,10 +58,12 @@ priv fn reload_active(mut st: AppState, note: Option<StoredNote>) {
         st.active_note_title = n.title.clone()
         st.active_note_kind = n.kind.clone()
         if st.active_rev == n.rev && st.editor.to_text() == n.body { return }
+        st.confirm_delete = false
         st.active_rev = n.rev
         st.editor = EditorBuf.from_text(n.body)
         st.editor.set_cursor(cursor, false)
     } else {
+        st.confirm_delete = false
         st.active_rev = 0
         st.editor = EditorBuf.from_text("")
     }
@@ -76,9 +79,11 @@ priv fn upsert_cache(mut st: AppState, move note: StoredNote) {
         if st.notes[i].id == note.id { existing = .Some(i); break }
     }
     cache_note(mut st, move note, existing)
+    sync_note_indexes(mut st)
 }
 
-priv fn open_note(mut db: WorkspaceStore, mut st: AppState, id: str, home: str = "") needs { std.sys.Fs } fails { bsqlite.Error } {
+priv fn open_note(mut db: WorkspaceStore, mut st: AppState, raw_id: str, home: str = "") needs { std.sys.Fs } fails { bsqlite.Error } {
+    let id = canonical_note_id(raw_id)
     if st.nav_skip_record {
         st.nav_skip_record = false
     } else if !st.active_note_id.is_empty() && st.active_note_id != id && !st.editor.lines.is_empty() {
@@ -92,12 +97,18 @@ priv fn open_note(mut db: WorkspaceStore, mut st: AppState, id: str, home: str =
         let _ = select_day(mut st, d)
     }
     st.active_rev = 0
+    st.confirm_delete = false
+    st.reader_scroll_delta = 0.0
     if note is .Some(n) {
         if cached_rev(st, id) != .Some(n.rev) { upsert_cache(mut st, n.clone()) }
         st.active_rev = n.rev
         st.active_note_title = n.title.clone()
         st.active_note_kind = n.kind.clone()
         st.editor = EditorBuf.from_text(n.body)
+    } else if !id.starts_with("daily/") {
+        st.active_note_title = note_stem(id)
+        st.active_note_kind = kind_for_id(id, "note")
+        st.editor = EditorBuf.from_text("")
     } else {
         let title = format_iso(st.selected_date)
         st.active_note_title = title.clone()
@@ -177,6 +188,12 @@ priv fn save_active(mut db: WorkspaceStore, mut st: AppState, now: i64) needs { 
     let _ = refresh_external(mut db, mut st)?
 }
 
+priv fn rename_history(mut history: Vec<(str, u64)>, old_id: str, new_id: str) {
+    for i in 0..history.len() {
+        if history[i].0 == old_id { history[i] = (new_id.clone(), history[i].1) }
+    }
+}
+
 priv fn handle_effect(mut db: WorkspaceStore, mut st: AppState, move effect: ReduceEffect, home: str, now: i64) -> bool needs { std.sys.Fs } fails { bsqlite.Error } {
     let was_dirty = st.dirty_since_save
     save_active(mut db, mut st, now)?
@@ -247,6 +264,23 @@ priv fn handle_effect(mut db: WorkspaceStore, mut st: AppState, move effect: Red
             st.editor.set_cursor(Pos { line: 0, col: 2 }, false)
             st.editor.move_line_end(true)
         }
+        .DeleteNote(id, rev) => {
+            if st.active_note_id != id || st.active_rev != rev || !notice.is_empty() { return true }
+            let _ = db.delete_note(id, .Some(rev)) catch {
+                RevisionConflict { .. } => {
+                    let _ = refresh_external(mut db, mut st)?
+                    st.status_msg = "Note changed elsewhere. Check it before deleting."
+                    fail bsqlite.Error.Busy
+                }
+                _ => ?
+            }
+            load_notes(mut db, mut st)?
+            st.nav_skip_record = true
+            st.nav_back.retain { visit => visit.0 != id }
+            st.nav_forward.retain { visit => visit.0 != id }
+            let dest = if st.nav_back.try_pop() is .Some((prev, _)) { prev.clone() } else { note_id(st.today) }
+            open_note(mut db, mut st, dest, home)?
+        }
         .RenameNote(new_id) => {
             let old_id = st.active_note_id.clone()
             let res = db.rename_note(old_id, new_id, .None, now, .Some(st.active_rev)) catch {
@@ -261,6 +295,9 @@ priv fn handle_effect(mut db: WorkspaceStore, mut st: AppState, move effect: Red
                 }
             }
             load_notes(mut db, mut st)?
+            rename_history(mut st.nav_back, old_id, res.new_id)
+            rename_history(mut st.nav_forward, old_id, res.new_id)
+            st.nav_skip_record = true
             open_note(mut db, mut st, res.new_id, home)?
             st.status_msg = "Renamed to ${res.new_id} (${res.links_updated} links updated)"
         }
@@ -273,8 +310,11 @@ priv fn handle_effect(mut db: WorkspaceStore, mut st: AppState, move effect: Red
             select_revision(mut st, index)
         }
         .ExportMd => {
-            let count = db.export_markdown_dir("$home/Export-$now")?
-            st.status_msg = "Exported $count notes to Export-$now"
+            let report = db.export_markdown_report("$home/Export-$now")?
+            st.status_msg = "Exported ${report.notes} notes to Export-$now"
+            if !report.skipped_assets.is_empty() {
+                st.status_msg.push(". Skipped assets: ${std.json.encode<Vec<str>>(report.skipped_assets)}")
+            }
         }
         .BackupDb => {
             db.backup_copy("$home/Backup-$now.sqlite")?
@@ -324,17 +364,22 @@ priv fn focus_input(mut w: ui.Scene<Msg>, mut st: AppState) {
 
 priv fn sync_viewport(mut w: ui.Scene<Msg>, mut st: AppState) {
     if st.overlay == .Closed && st.editor_mode == .Read {
+        let rp = ui.key("studio").child("panes").child("center").child("read_page")
+        let .Some(page) = w.rect_of(rp) else { return }
+        st.viewport_h = page.h
+        let dy = st.reader_scroll_delta
+        st.reader_scroll_delta = 0.0
         if st.reader_scroll_line is .Some(line) {
             st.reader_scroll_line = .None
-            let rp = ui.key("studio").child("panes").child("center").child("read_page")
-            if w.rect_of(rp.index(line)) is .Some(r) && w.rect_of(rp) is .Some(page_r) {
-                let target = std.num.max(0.0, r.y - page_r.y + w.scroll_of(rp) - 16.0)
-                let dy = target - w.scroll_of(rp)
-                if dy != 0.0 {
-                    let _ = w.eph.scroll_by(rp, dy, 100000.0, w.now_ns)
-                    w.invalidate()
-                }
-            }
+            let i = std.num.min(line, st.editor.line_count() - 1)
+            while i > 0 && w.rect_of(rp.index(i)).is_none() { i -= 1 }
+            let group = rp.index(i)
+            let row = if st.is_fenced[i] { group.child("code").index(line) } else { group.child("table").index(line) }
+            let target = if i < line && w.rect_of(row).is_some() { row } else { group }
+            if w.rect_of(target) is .Some(r) { dy = r.y - page.y - 16.0 }
+        }
+        if dy != 0.0 && w.scroll_range_of(rp) is .Some(range) && w.eph.scroll_by(rp, dy, range.most, w.now_ns) {
+            w.invalidate()
         }
         return
     }
@@ -378,10 +423,15 @@ priv fn studio(mut db: WorkspaceStore, opts: Options, today: DayDate, zone: time
     st.nav_back.clear()
     st.main_view = opts.main_view
     st.overlay = opts.overlay
+    st.theme_choice = st.theme_idx
     if !opts.find_init.is_empty() {
         st.find_open = true
         st.find_query = opts.find_init.clone()
         refresh_find(mut st)
+        if !st.find_matches.is_empty() {
+            jump_to_line(mut st, st.find_matches[0].line)
+            step_find(mut st, 0)
+        }
     }
     if st.overlay == .Search { filter_notes(mut st, opts.palette_init) }
     if st.overlay == .Revisions { let _ = handle_effect(mut db, mut st, .LoadRevisions, opts.home, std.time.wall_ns() / 1000000)? }

@@ -26,7 +26,7 @@ priv fn navigation_keys(mut v: ui.View<Msg>, p: DaymarkPalette, mod: str) {
         ("New note", "${mod}N"), ("Toggle sidebar", "${mod}\\"), ("Help", "${mod}/")
     ])
     shortcut_group(mut v, p, "Views", [
-        ("Editor", "${mod}1"), ("Open Tasks", "${mod}2"), ("Weekly Review", "${mod}3"),
+        ("Editor", "${mod}1"), ("Tasks", "${mod}2"), ("Weekly Review", "${mod}3"),
         ("People & Tags", "${mod}4"), ("Project Board", "${mod}5"), ("Cards", "${mod}6")
     ])
 }
@@ -34,7 +34,7 @@ priv fn navigation_keys(mut v: ui.View<Msg>, p: DaymarkPalette, mod: str) {
 priv fn editing_keys(mut v: ui.View<Msg>, p: DaymarkPalette, mod: str) {
     shortcut_group(mut v, p, "Editing & Slash", [
         ("Slash menu", "/"), ("Save", "${mod}S"), ("Read / edit", "${mod}E"),
-        ("Live preview / source", "⇧${mod}L"), ("Rename note", "F2")
+        ("Live preview / source", if mod == "⌘" { "⇧⌘L" } else { "Ctrl+Shift+L" }), ("Rename note", "F2")
     ])
     shortcut_group(mut v, p, "Search & Find", [
         ("Search notes", "${mod}K"), ("Switch search scope", "Tab"),

@@ -53,7 +53,7 @@ priv fn symbol(mut v: ui.View<Msg>, name: str, ink: ui.Color) {
         "paintpalette" => "◐"
         "square.and.arrow.up" => "↑"
         "externaldrive" => "▰"
-        "sidebar.left" => "◫"
+        "sidebar.left" => "☰"
         _ => "○"
     }
     v.text_box("icon", glyph, .Fixed(18.0), .Fixed(18.0), label_style(mut v, ink, 14.0, ui.FACE_REGULAR))
@@ -78,7 +78,10 @@ priv fn note_section(st: AppState, mut v: ui.View<Msg>, p: DaymarkPalette, kind:
         v.row("header", ui.Box { pad: ui.Insets.xy(10.0, 5.0) }) { mut v =>
             v.text("label", heading, label_style(mut v, p.text_subtle, 11.0, ui.FACE_SEMIBOLD))
         }
-        for i in 0..st.notes.len() {
+        let daily = kind == "daily"
+        let count = if daily { st.daily_indices.len() } else { st.notes.len() }
+        for row in 0..count {
+            let i = if daily { st.daily_indices[row] } else { row }
             let n = st.notes[i]
             if n.kind != kind { continue }
             let active = st.main_view == .Editor && n.id == st.active_note_id
@@ -100,26 +103,26 @@ priv fn sidebar(st: AppState, mut v: ui.View<Msg>, p: DaymarkPalette) {
             else { v.text_box("mark", "☀", .Fixed(27.0), .Fixed(27.0), label_style(mut v, p.accent, 22.0, ui.FACE_REGULAR)) }
             v.text("name", "Daymark", label_style(mut v, p.heading, 20.0, ui.FACE_SEMIBOLD))
         }
-        nav(mut v, "find", "magnifyingglass", p, "Search", if mac { "⌘K" } else { "^K" }, false, .Palette)
-        nav(mut v, "today", "calendar", p, "Today", if mac { "⌘T" } else { "^T" }, false, .Day(st.today))
-        nav(mut v, "capture", "plus.circle", p, "Quick Capture", if mac { "⌘J" } else { "^J" }, false, .Capture)
+        nav(mut v, "find", "magnifyingglass", p, "Search", if mac { "⌘K" } else { "Ctrl+K" }, false, .Palette)
+        nav(mut v, "today", "calendar", p, "Today", if mac { "⌘T" } else { "Ctrl+T" }, false, .Day(st.today))
+        nav(mut v, "capture", "plus.circle", p, "Quick Capture", if mac { "⌘J" } else { "Ctrl+J" }, false, .Capture)
         v.scroll("notes", ui.Box.fill()) { mut v =>
-            nav(mut v, "edit", "doc.text", p, "Editor", if mac { "⌘1" } else { "^1" }, st.main_view == .Editor, .View(.Editor))
-            nav(mut v, "tasks", "checkmark.circle", p, "Open Tasks", if mac { "⌘2" } else { "^2" }, st.main_view == .Tasks, .View(.Tasks))
-            nav(mut v, "review", "chart.bar", p, "Weekly Review", if mac { "⌘3" } else { "^3" }, st.main_view == .Review, .View(.Review))
-            nav(mut v, "people", "person.2", p, "People & Tags", if mac { "⌘4" } else { "^4" }, st.main_view == .People, .View(.People))
-            nav(mut v, "board", "rectangle.3.offgrid", p, "Project Board", if mac { "⌘5" } else { "^5" }, st.main_view == .Board, .View(.Board))
-            nav(mut v, "cards", "square.grid.2x2", p, "Cards", if mac { "⌘6" } else { "^6" }, st.main_view == .Cards, .View(.Cards))
+            nav(mut v, "edit", "doc.text", p, "Editor", if mac { "⌘1" } else { "Ctrl+1" }, st.main_view == .Editor, .View(.Editor))
+            nav(mut v, "tasks", "checkmark.circle", p, "Tasks", if mac { "⌘2" } else { "Ctrl+2" }, st.main_view == .Tasks, .View(.Tasks))
+            nav(mut v, "review", "chart.bar", p, "Weekly Review", if mac { "⌘3" } else { "Ctrl+3" }, st.main_view == .Review, .View(.Review))
+            nav(mut v, "people", "person.2", p, "People & Tags", if mac { "⌘4" } else { "Ctrl+4" }, st.main_view == .People, .View(.People))
+            nav(mut v, "board", "rectangle.3.offgrid", p, "Project Board", if mac { "⌘5" } else { "Ctrl+5" }, st.main_view == .Board, .View(.Board))
+            nav(mut v, "cards", "square.grid.2x2", p, "Cards", if mac { "⌘6" } else { "Ctrl+6" }, st.main_view == .Cards, .View(.Cards))
             note_section(st, mut v, p, "daily", "DAILY NOTES", "calendar")
             note_section(st, mut v, p, "project", "PROJECTS", "folder")
             note_section(st, mut v, p, "note", "NOTES", "doc.text")
         }
-        nav(mut v, "new", "plus", p, "New note", if mac { "⌘N" } else { "^N" }, false, .NewNote)
+        nav(mut v, "new", "plus", p, "New note", if mac { "⌘N" } else { "Ctrl+N" }, false, .NewNote)
         rule(mut v, p)
-        nav(mut v, "theme", "paintpalette", p, "Themes", if mac { "⇧⌘T" } else { "⇧^T" }, false, .Themes)
+        nav(mut v, "theme", "paintpalette", p, "Themes", if mac { "⇧⌘T" } else { "Ctrl+Shift+T" }, false, .Themes)
         nav(mut v, "export", "square.and.arrow.up", p, "Export Markdown", "", false, .Export)
-        nav(mut v, "backup", "externaldrive", p, "Back up database", "", false, .Backup)
-        nav(mut v, "help", "questionmark.circle", p, "Help", if mac { "⌘/" } else { "^/" }, false, .Help(.Shortcuts))
+        nav(mut v, "backup", "externaldrive", p, "Back up workspace", "", false, .Backup)
+        nav(mut v, "help", "questionmark.circle", p, "Help", if mac { "⌘/" } else { "Ctrl+/" }, false, .Help(.Shortcuts))
     }
 }
 
@@ -132,6 +135,12 @@ priv fn shortcuts(st: AppState, mut v: ui.View<Msg>) {
         v.key(.Tab, ui.Mods {}, .Help(next))
     }
     if st.overlay != .Closed { return }
+    if st.main_view == .Editor && st.editor_mode == .Read {
+        v.key(.Up, ui.Mods {}, .ReaderScroll(-1.0, false))
+        v.key(.Down, ui.Mods {}, .ReaderScroll(1.0, false))
+        v.key(.PageUp, ui.Mods {}, .ReaderScroll(-1.0, true))
+        v.key(.PageDown, ui.Mods {}, .ReaderScroll(1.0, true))
+    }
     v.key(.Char { ch: 47 }, cmd, .Help(.Shortcuts))
     if std.os.target_os() == 1u8 { v.key(.Char { ch: 47 }, ui.Mods { ctrl: true }, .Help(.Shortcuts)) }
     v.key(.Char { ch: 101 }, cmd, .ToggleReadMode)
@@ -193,15 +202,22 @@ priv fn center(st: AppState, mut v: ui.View<Msg>, p: DaymarkPalette) {
         v.row("status", ui.Box { h: .Fixed(40.0), align: .Center, gap: 14.0 }) { mut v =>
             let style = label_style(mut v, p.text_subtle, 12.0, ui.FACE_REGULAR)
             let mac = std.os.target_os() == 1u8
-            let hint = if st.editor_mode == .Read {
-                if mac { "Reading mode (read-only)  ·  ⌘E / ^E Edit" } else { "Reading mode (read-only)  ·  ^E Edit" }
-            } else if mac { "Markdown  ·  ⌘E / ^E Read  ·  ⌘F Find" } else { "Markdown  ·  ^E Read  ·  ^F Find" }
-            v.text_box("message", if st.status_msg.is_empty() { hint } else { st.status_msg }, .Fill, .Fixed(20.0), style)
+            if st.status_msg.is_empty() {
+                let hint = if st.editor_mode == .Read {
+                    if mac { "⌘E Edit" } else { "Ctrl+E Edit" }
+                } else if mac { "⌘E Read" } else { "Ctrl+E Read" }
+                v.text("mode", hint, style)
+                v.on_click(.ToggleReadMode)
+                v.text("dot", "·", style)
+                v.text("find", if mac { "⌘F Find" } else { "Ctrl+F Find" }, style)
+                v.on_click(.OpenFind)
+                v.space()
+            } else { v.text_box("message", st.status_msg, .Fill, .Fixed(20.0), style) }
             if st.editor_mode == .Edit {
                 chip(mut v, "live_toggle", if st.live_preview { "Live" } else { "Source" }, p.surface_alt, if st.live_preview { p.accent } else { p.text_muted })
                 v.on_click(.ToggleLivePreview)
             }
-            v.text("lines", "${st.editor.line_count()} lines", style)
+            v.text("lines", if st.editor.line_count() == 1 { "1 line" } else { "${st.editor.line_count()} lines" }, style)
             if st.editor_mode == .Edit {
                 let pos = st.editor.cursor
                 v.text("position", "Ln ${pos.line + 1}   Col ${pos.col + 1}", style)

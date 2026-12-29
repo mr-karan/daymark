@@ -54,6 +54,8 @@ test "server CAS returns latest text, paginates and keeps deletion revisions" {
         w.deleted = false
         w.body = "back"
         assert push(path, [w.clone()])?.accepted[0].rev == 3
+        let legacy = Write { id: "notes/Acme Inc.", base_rev: 0, body: "legacy", deleted: false, updated_at: 1 }
+        assert push(path, [legacy])?.accepted[0].id == "notes/Acme Inc."
     }
 }
 
@@ -62,6 +64,9 @@ test "remote deletion saves unsent text once and a local edit during push remain
         let db = bsqlite.Database.open_memory_rw()?
         defer bsqlite.Database.close(move db)
         initialize_local(mut db, "http://localhost")?
+        let legacy = Change { id: "notes/Acme Inc.", body: "legacy", deleted: false, rev: 1, sync_seq: 1, updated_at: 10 }
+        assert !apply_change(mut db, legacy, 10)?
+        assert daymark_store.store_pragma(mut db, "SELECT COUNT(*) FROM notes WHERE id='notes/Acme Inc.'")? == 1
         let c = Change { id: "notes/a", body: "server", deleted: false, rev: 1, sync_seq: 1, updated_at: 10 }
         assert !apply_change(mut db, c, 10)?
         save(mut db, c.id, "edited", 11, 1)?

@@ -33,6 +33,9 @@ priv fn token_run(s: str, span: InlineSpan) -> ReadRun {
 
 priv fn markdown_run(s: str, i: u64) -> Option<ReadRun> {
     let c = s.byte(i)
+    if c == '`' && (try s.find_from("`", i + 1)) is .Ok(end) {
+        return .Some(ReadRun { start: i + 1, end, next: end + 1, kind: .Token(.Code) })
+    }
     if c == '[' {
         let .Ok(end) = try s.find_from("](", i + 1) else { return .None }
         let .Ok(close) = try s.find_from(")", end + 2) else { return .None }
@@ -144,11 +147,11 @@ priv fn fit_run(mut v: ui.View<Msg>, s: str, run: ReadRun, style: ui.Style, avai
 }
 
 priv fn read_flow(mut v: ui.View<Msg>, s: str, parsed: ParsedLine, p: DaymarkPalette,
-    start: u64, width: f32, font: ui.Font, ink: ui.Color) {
+    start: u64, width: f32, font: ui.Font, ink: ui.Color, matches: [FindMatch], offset: u64 = 0) {
     let index = 0u64
     let at = start
     let run = read_run(s, parsed, start, mut index)
-    if run.kind == .Text && run.next == s.len() && start < s.len() {
+    if matches.len == 0 && run.kind == .Text && run.next == s.len() && start < s.len() {
         let color = if parsed.task == .Some(.Done) { p.task_done } else { ink }
         let body = ui.Font { line_height: font.effective_pt() + 9.0, trim_line_height: false, ..font }
         v.text_box("text", s[start..s.len()], .Fill, .Hug, v.style(ui.Style { font: body, color: .Some(color) }))
@@ -167,9 +170,20 @@ priv fn read_flow(mut v: ui.View<Msg>, s: str, parsed: ParsedLine, p: DaymarkPal
             if at >= run.next { run = read_run(s, parsed, at, mut index) }
             if run.start >= run.end { at = run.next; continue }
             let style = read_style(run.kind, p, parsed, font, ink)
-            let pad: f32 = if style.bg.is_some() { 5.0 } else { 0.0 }
+            let slice = run
+            for m in matches {
+                if m.end <= offset + run.start { continue }
+                if m.start >= offset + run.end { break }
+                if m.start > offset + run.start { slice.end = m.start - offset }
+                else {
+                    style.bg = .Some(p.now_line.with_alpha(0.36))
+                    slice.end = std.num.min(run.end, m.end - offset)
+                }
+                break
+            }
+            let pad: f32 = if style.bg.is_some() && matches.len == 0 { 5.0 } else { 0.0 }
             let available = width - x - gap - 2.0 * pad
-            let end = fit_run(mut v, s, run, style, available, x == 0.0)
+            let end = fit_run(mut v, s, slice, style, available, x == 0.0)
             if end == run.start { break }
             let part = s[run.start..end]
             let w = v.measure_text(part, style.font) + 2.0 * pad
@@ -194,6 +208,9 @@ priv fn read_flow(mut v: ui.View<Msg>, s: str, parsed: ParsedLine, p: DaymarkPal
             if run.kind is .Token(.Tag) | .Token(.Mention) { v.on_click(.BrowseRef(s[run.source..run.next].clone())) }
             x += gap + w
             if end < run.end {
+                run.start = end
+                at = end
+                if end == slice.end { continue }
                 run.start = skip_spaces(s, end)
                 at = run.start
                 break
@@ -213,7 +230,21 @@ priv fn read_font(level: u8) -> ui.Font {
     }
 }
 
-priv fn read_line(mut v: ui.View<Msg>, s: str, parsed: ParsedLine, p: DaymarkPalette, width: f32) {
+priv fn line_matches(st: AppState, line: u64) -> [FindMatch] {
+    let matches = st.find_matches.view_of()
+    let start = 0u64
+    let end = matches.len
+    while start < end {
+        let mid = start + (end - start) / 2
+        if matches[mid].line < line { start = mid + 1 } else { end = mid }
+    }
+    while end < matches.len && matches[end].line == line { end += 1 }
+    matches[start..end]
+}
+
+priv fn read_line(st: AppState, mut v: ui.View<Msg>, i: u64, p: DaymarkPalette, width: f32) {
+    let s = st.editor.lines[i]
+    let parsed = st.parsed_lines[i]
     let first = skip_spaces(s, 0)
     if first == s.len() { v.spacer("blank", .Fill, .Fixed(10.0)); return }
     let trimmed = s[first..s.len()].trim_end_view()
@@ -238,11 +269,12 @@ priv fn read_line(mut v: ui.View<Msg>, s: str, parsed: ParsedLine, p: DaymarkPal
         }
         let color = if task == .Done { p.success } else if task == .Scheduled { p.accent } else { p.task_open }
         v.col("task", ui.Box { w: .Fixed(18.0), pad: ui.Insets { top: 3.0 } }) { mut v => symbol(mut v, icon, color) }
+        v.on_click(.Task(st.active_note_id.clone(), i, .Toggle))
         start += 5
         prefix = 27.0
-    } else if trimmed.starts_with("> ") || trimmed == ">" {
+    } else if trimmed.starts_with(">") {
         v.rect("quote", ui.Box { w: .Fixed(3.0), h: .Fill, style: v.style(ui.Style { bg: .Some(p.accent) }) })
-        start += 1
+        while start < s.len() && s.byte(start) == '>' { start = skip_spaces(s, start + 1) }
         prefix = 12.0
         ink = p.text_muted
     } else if level == 0 {
@@ -259,13 +291,14 @@ priv fn read_line(mut v: ui.View<Msg>, s: str, parsed: ParsedLine, p: DaymarkPal
     }
     start = skip_spaces(s, start)
     v.col("body", ui.Box {}) { mut v =>
-        read_flow(mut v, s, parsed, p, start, width - left - prefix, font, ink)
+        read_flow(mut v, s, parsed, p, start, width - left - prefix, font, ink, line_matches(st, i))
     }
     v.end(move row)
     if level == 1 { rule(mut v, p) }
 }
 
-priv fn read_code(mut v: ui.View<Msg>, lines: [str], first: u64, end: u64, p: DaymarkPalette) {
+priv fn read_code(st: AppState, mut v: ui.View<Msg>, first: u64, end: u64, p: DaymarkPalette) {
+    let lines = st.editor.lines.view_of()
     let card = v.style(ui.Style { bg: .Some(p.code_bg), border: .Some(p.border), border_w: 1.0, radius: 9.0 })
     v.col("code", ui.Box { style: card, pad: ui.Insets.xy(14.0, 10.0), gap: 4.0 }) { mut v =>
         let fence = lines[first].trim_view()
@@ -273,7 +306,21 @@ priv fn read_code(mut v: ui.View<Msg>, lines: [str], first: u64, end: u64, p: Da
         if !lang.is_empty() { chip(mut v, "language", lang, p.surface, p.text_muted) }
         let text = label_style(mut v, p.text, 13.0, ui.FACE_MONO)
         for i in first + 1..end {
-            v.item_styled(i, if lines[i].is_empty() { " " } else { lines[i] }, text)
+            let matches = line_matches(st, i)
+            if matches.len == 0 {
+                v.item_styled(i, if lines[i].is_empty() { " " } else { lines[i] }, text)
+                continue
+            }
+            let mark = v.style(ui.Style { font: ui.Font.sized(13.0, ui.FACE_MONO), color: .Some(p.text), bg: .Some(p.now_line.with_alpha(0.36)) })
+            v.row_ix(i, ui.Box {}) { mut v =>
+                let pos = 0u64
+                for m in matches {
+                    if m.start > pos { v.label_styled(lines[i][pos..m.start], text) }
+                    v.label_styled(lines[i][m.start..m.end], mark)
+                    pos = m.end
+                }
+                if pos < lines[i].len() { v.label_styled(lines[i][pos..lines[i].len()], text) }
+            }
         }
     }
 }
@@ -328,7 +375,9 @@ priv fn table_cell_bounds(line: str, col: u64) -> (u64, u64) {
     (0, 0)
 }
 
-priv fn read_table(mut v: ui.View<Msg>, lines: [str], first: u64, end: u64, cols: u64, p: DaymarkPalette) {
+priv fn read_table(st: AppState, mut v: ui.View<Msg>, first: u64, end: u64, cols: u64, p: DaymarkPalette, width: f32) {
+    let lines = st.editor.lines.view_of()
+    let cell_w = std.num.max(1.0, width / cols.to_f32() - 22.0)
     let card = v.style(ui.Style { bg: .Some(p.surface), border: .Some(p.border), border_w: 1.0, radius: 9.0, clip_children: true })
     v.col("table", ui.Box { style: card }) { mut v =>
         let row_num = 0u64
@@ -336,14 +385,14 @@ priv fn read_table(mut v: ui.View<Msg>, lines: [str], first: u64, end: u64, cols
             if i == first + 1 { continue }
             let is_head = i == first
             let bg = if is_head { p.surface_alt } else if row_num % 2 == 1 { p.bg } else { p.surface }
-            v.row_ix(i, ui.Box { h: .Fixed(30.0), style: v.style(ui.Style { bg: .Some(bg) }) }) { mut v =>
+            v.row_ix(i, ui.Box { pad: ui.Insets.xy(0.0, 4.0), style: v.style(ui.Style { bg: .Some(bg) }) }) { mut v =>
                 for c in 0..cols {
                     let (a, b) = table_cell_bounds(lines[i], c)
                     let cell = lines[i][a..b]
                     let ink = if is_head { p.heading } else { p.text }
                     let face = if is_head { ui.FACE_SEMIBOLD } else { ui.FACE_REGULAR }
-                    v.row_ix(c, ui.Box { h: .Fill, pad: ui.Insets.xy(10.0, 0.0), align: .Center }) { mut v =>
-                        v.text_box("cell", cell, .Fill, .Fixed(20.0), label_style(mut v, ink, 13.0, face))
+                    v.col_ix(c, ui.Box { pad: ui.Insets.xy(10.0, 0.0) }) { mut v =>
+                        read_flow(mut v, cell, ParsedLine {}, p, 0, cell_w, ui.Font.sized(13.0, face), ink, line_matches(st, i), a)
                     }
                 }
             }
@@ -373,8 +422,11 @@ priv fn read_image(st: AppState, mut v: ui.View<Msg>, p: DaymarkPalette, img_ref
         }
         return
     }
-    let label = if img_ref.alt.is_empty() { "Image: ${img_ref.asset}" } else { "Image: ${img_ref.alt}" }
-    chip(mut v, "image_placeholder", label, p.surface_alt, p.text_muted)
+    v.row("image_placeholder", ui.Box { gap: 4.0, pad: ui.Insets.xy(9.0, 6.0), style: v.style(ui.Style { bg: .Some(p.surface_alt), radius: 7.0 }) }) { mut v =>
+        let style = label_style(mut v, p.text_muted, 12.0, ui.FACE_MEDIUM)
+        v.text("missing", "Missing image: ", style)
+        v.text_box("asset", img_ref.asset, .Fill, .Hug, style)
+    }
 }
 
 priv fn draw_reader(st: AppState, mut v: ui.View<Msg>, p: DaymarkPalette) {
@@ -391,7 +443,7 @@ priv fn draw_reader(st: AppState, mut v: ui.View<Msg>, p: DaymarkPalette) {
             if s.trim_start_view().starts_with("```") {
                 let end = i + 1
                 while end < st.editor.lines.len() && st.editor.lines[end].trim_view() != "```" { end += 1 }
-                read_code(mut v, st.editor.lines.view_of(), i, end, p)
+                read_code(st, mut v, i, end, p)
                 i = end
             } else if i + 1 < st.editor.lines.len() && table_cell_count(s) >= 2 && is_table_sep(st.editor.lines[i + 1]) {
                 let cols = table_cell_count(s)
@@ -399,12 +451,12 @@ priv fn draw_reader(st: AppState, mut v: ui.View<Msg>, p: DaymarkPalette) {
                 while end < st.editor.lines.len() && table_cell_count(st.editor.lines[end]) >= 1 && !st.editor.lines[end].trim_view().is_empty() {
                     end += 1
                 }
-                read_table(mut v, st.editor.lines.view_of(), i, end, cols, p)
+                read_table(st, mut v, i, end, cols, p, width)
                 i = end - 1
             } else if s.trim_start_view().starts_with("![") && parse_image_line(s) is .Some(img_ref) {
                 read_image(st, mut v, p, img_ref, std.num.max(80.0, width - 12.0))
             } else {
-                read_line(mut v, s, st.parsed_lines[i], p, width - 6.0)
+                read_line(st, mut v, i, p, width - 6.0)
             }
             i += 1
         }

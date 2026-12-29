@@ -118,13 +118,15 @@ priv fn read_docs(mut db: WorkspaceStore) -> Vec<SearchDoc> needs { std.sys.Fs }
     docs
 }
 
-priv fn read_note_json(mut db: WorkspaceStore, id: str, today: str) -> str needs { std.sys.Fs } fails { bsqlite.Error } {
+priv fn read_note_json(mut db: WorkspaceStore, raw_id: str, today: str) -> str needs { std.sys.Fs } fails { bsqlite.Error } {
+    let id = canonical_note_id(raw_id)
     let .Some(n) = db.get_note(id)? else { fail bsqlite.Error.NotFound }
     let day = if daily_date(n.kind, id) is .Some(d) { format_iso(d) } else { today.clone() }
     let summary = extract_summary(n.body.split("\n").view_of(), today, day)
     let backlinks = Vec.new<str>()
+    let notes = db.list_notes(.None)?
     for doc in read_docs(mut db)? {
-        if doc.id != id && doc.body.contains("[[") && plan_doc(doc, today).links.contains(n.title) { backlinks.push(doc.id.clone()) }
+        if doc.id != id && doc.body.contains("[[") && links_to(plan_doc(doc, today).links.items_view(), notes.view_of(), id) { backlinks.push(doc.id.clone()) }
     }
     std.json.encode<ReadResult>(ReadResult {
         note_id: id.clone(), title: n.title.clone(), kind: n.kind.clone(), body: n.body.clone(), rev: n.rev,
@@ -168,8 +170,9 @@ priv fn tasks_json(mut db: WorkspaceStore, args: TaskArgs, today: str) -> str ne
         _ => fail bsqlite.Error.Usage
     }
     let tasks = Vec.new<PlannerTask>()
+    let filter_id: Option<str> = if args.note_id is .Some(raw) { .Some(canonical_note_id(raw)) } else { .None }
     for doc in read_docs(mut db)? {
-        if args.note_id is .Some(id) && doc.id != id { continue }
+        if filter_id is .Some(id) && doc.id != id { continue }
         let plan = plan_doc(doc, today)
         for t in move plan.tasks { if accepts_task(t, filter) { tasks.push(move t) } }
     }
@@ -226,13 +229,25 @@ priv fn set_preference(mut db: WorkspaceStore, home: str, slug: str, now: i64) -
     json_field<str>("slug", value)
 }
 
+priv fn valid_note_kind(kind: str) -> bool { kind == "note" || kind == "project" || kind == "daily" }
+
 priv fn tool_json(mut db: WorkspaceStore, opts: Options, call: mcp.Tool.Call, today: DayDate, now: i64) -> str needs { std.sys.Fs, std.sys.Clock } fails { bsqlite.Error, RevisionConflict, std.json.Bad } {
     let date = format_iso(today)
+    match call.name {
+        "daymark_workspace_info" | "daymark_workspace_stats" | "daymark_themes_list" | "daymark_ui_state" => {
+            if call.arguments_raw != "{}" { fail bsqlite.Error.Usage }
+        }
+        _ => {}
+    }
     match call.name {
         "daymark_workspace_info" => return std.json.encode<WorkspaceInfo>(WorkspaceInfo {
             home: opts.home.clone(), today: date, version: VERSION, read_only: opts.read_only, notes: db.list_notes(.None)?.len()
         })
-        "daymark_notes_list" => return json_field<Vec<NoteMeta>>("notes", db.list_notes(call.decode<ListNotesArgs>()?.kind)?)
+        "daymark_notes_list" => {
+            let args = call.decode<ListNotesArgs>()?
+            if args.kind is .Some(kind) && !valid_note_kind(kind) { fail bsqlite.Error.Usage }
+            return json_field<Vec<NoteMeta>>("notes", db.list_notes(args.kind)?)
+        }
         "daymark_note_read" => return read_note_json(mut db, call.decode<NoteArgs>()?.note_id, date)?
         "daymark_note_outline" => {
             let id = call.decode<NoteArgs>()?.note_id
@@ -268,7 +283,7 @@ priv fn tool_json(mut db: WorkspaceStore, opts: Options, call: mcp.Tool.Call, to
         }
         "daymark_note_write" => {
             let a = call.decode<WriteArgs>()?
-            if a.kind.trim().is_empty() { fail bsqlite.Error.Usage }
+            if !valid_note_kind(a.kind) { fail bsqlite.Error.Usage }
             db.save_note_cas(a.note_id, a.kind, a.title, a.body, now, a.expected_rev)?
         }
         "daymark_note_patch" => {
@@ -283,7 +298,7 @@ priv fn tool_json(mut db: WorkspaceStore, opts: Options, call: mcp.Tool.Call, to
         "daymark_note_delete" => {
             let a = call.decode<DeleteArgs>()?
             let rev = db.delete_note(a.note_id, a.expected_rev)?
-            return std.json.encode<DeleteResult>(DeleteResult { deleted: true, note_id: a.note_id, rev })
+            return std.json.encode<DeleteResult>(DeleteResult { deleted: true, note_id: canonical_note_id(a.note_id), rev })
         }
         "daymark_note_append" => {
             let a = call.decode<AppendArgs>()?
@@ -314,8 +329,9 @@ priv fn handle_tool(mut db: WorkspaceStore, opts: Options, call: mcp.Tool.Call, 
     let raw = tool_json(mut db, opts, call, today, now) catch {
         std.json.Bad { .. } => return mcp.Tool.Result.error("Invalid tool arguments")
         RevisionConflict { expected, actual } => return mcp.Tool.Result.error("Revision conflict: expected $expected, found $actual")
-        e => return mcp.Tool.Result.error("Daymark: $e")
+        e => return mcp.Tool.Result.error("$e")
     }
+    if call.name == "daymark_ui_control" && raw.contains("\"status\":\"error\"") { return mcp.Tool.Result.error(raw) }
     let .Ok(obj) = try mcp.JsonObject.parse(raw) else { return mcp.Tool.Result.error("Invalid result") }
     mcp.Tool.Result { content: [.Text(raw)], structured: .Some(move obj) }
 }

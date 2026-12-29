@@ -29,3 +29,11 @@ test "custom JSON accepts partial palettes and protects built-in slugs" {
         assert themes[0].colors.tag == palette(.DaymarkLight).tag
     }
 }
+
+test "completed reader spans and removed revision lines retain normal text contrast" {
+    let light = palette(.DaymarkLight)
+    let nord = palette(.Nord)
+    for (bg, ink) in [(light.surface_alt, light.task_done), (nord.surface, nord.danger)] {
+        assert color.contrast_ratio(color.Rgb.new(bg.r, bg.g, bg.b), color.Rgb.new(ink.r, ink.g, ink.b)) >= 4.5
+    }
+}
