@@ -38,7 +38,11 @@ Tracked on GitHub using Epics, linked sub-issues, and stacked PRs.
 6. **PR 4 (`feat/mcp-v2-dx`)** — [Epic #10](https://github.com/mr-karan/daymark/issues/10): Agent-native MCP v2 and CLI/UI DX toolkit
    - [#11](https://github.com/mr-karan/daymark/issues/11) 5 new MCP tools (25 total), MCP Resources, and MCP Prompts
    - [#12](https://github.com/mr-karan/daymark/issues/12) `daymark doctor [--repair]`, `daymark stats`, `daymark mcp prompt`, shell completions, and `Cmd+/` Cheat Sheet
-7. **PR 8 (`fix/persona-ux-polish`)** — Epic 9 (to be filed from the 6-persona UX, UI, and copy audit): onboarding, copy cuts, CLI diagnostics, and desktop affordances
+7. **PR 8 (`fix/persona-ux-polish`)** — [Epic #29](https://github.com/mr-karan/daymark/issues/29): UX, onboarding, reliability, and copy polish (6-persona audit)
+   - [#30](https://github.com/mr-karan/daymark/issues/30) Canonicalize note IDs, fix backlinks, rename history, and MCP/security guards
+   - [#31](https://github.com/mr-karan/daymark/issues/31) Editor wrap, Read-mode find/checkboxes, timeline overlap, and keyboard/Linux polish
+   - [#32](https://github.com/mr-karan/daymark/issues/32) POSIX `--help`, unified stderr, flag validation, asset round-trip, and Linux packaging
+   - [#33](https://github.com/mr-karan/daymark/issues/33) Clean-copy UI string cuts, jargon removal, and non-Terminal install guide
 8. **PR 7 (`feat/landing-page`)** — [Epic #19](https://github.com/mr-karan/daymark/issues/19): Landing page and Agent Setup Prompt showcase
    - [#20](https://github.com/mr-karan/daymark/issues/20) Static landing page (`site/`) and GitHub Pages workflow
 
