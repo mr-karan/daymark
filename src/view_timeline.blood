@@ -1,0 +1,218 @@
+namespace daymark
+
+priv fn day_cell(st: AppState, mut v: ui.View<Msg>, p: DaymarkPalette, index: u64) {
+    let cell = st.month_grid.cells[index]
+    let d = cell.date
+    let selected = d == st.selected_date
+    let ink = if cell.is_today { p.accent } else if cell.in_month { p.text } else { p.text_subtle }
+    let style = ui.Style { radius: 9.0, hover_bg: .Some(p.surface_alt) }
+    if cell.is_today { style.bg = .Some(p.accent_soft) }
+    if selected { style.border = .Some(p.accent); style.border_w = 1.5 }
+    let id = note_id(d)
+    let (pending, done) = if st.active_note_id == id {
+        (st.summary.open_tasks, st.summary.done_tasks)
+    } else { st.day_glyphs.get_cloned(id) ?? (0u64, 0u64) }
+    v.col_ix(index, ui.Box { h: .Fixed(32.0), align: .Center, justify: .Center, gap: 1.0, style: v.style(style) }) { mut v =>
+        v.text("day", "${d.day}", label_style(mut v, ink, 13.0, ui.FACE_MEDIUM))
+        v.row("dots", ui.Box { w: .Hug, h: .Fixed(4.0), gap: 3.0 }) { mut v =>
+            if pending > 0 {
+                v.rect("open", ui.Box { w: .Fixed(4.0), h: .Fixed(4.0), style: v.style(ui.Style { radius: 2.0, bg: .Some(p.now_line) }) })
+            }
+            if done > 0 {
+                v.rect("done", ui.Box { w: .Fixed(4.0), h: .Fixed(4.0), style: v.style(ui.Style { radius: 2.0, bg: .Some(p.accent) }) })
+            }
+        }
+    }
+    v.on_click(.Day(d))
+}
+
+priv fn calendar(st: AppState, mut v: ui.View<Msg>, p: DaymarkPalette) {
+    v.row("month", ui.Box { h: .Fixed(42.0), align: .Center, gap: 6.0 }) { mut v =>
+        v.text("month", "${month_name(st.cal_month)} ${st.cal_year}", label_style(mut v, p.heading, 16.0, ui.FACE_SEMIBOLD))
+        v.space()
+        action(mut v, p, "prev", "‹", .Month(false))
+        action(mut v, p, "next", "›", .Month(true))
+    }
+    let track = ui.GridTrack.fr(1.0)
+    let tracks = [track, track, track, track, track, track, track, track]
+    v.grid("days", ui.Box { gap: 2.0 }, tracks) { mut v =>
+        let head = v.style(ui.Style { font: ui.Font.sized(11.0, ui.FACE_MEDIUM), color: .Some(p.text_subtle), text_align: .Some(.Center) })
+        let days = ["CW", "M", "T", "W", "T", "F", "S", "S"]
+        for i in 0..8 { v.text_box("h$i", days[i], .Fill, .Fixed(22.0), head) }
+        for week in 0..6 {
+            v.text_box("w$week", "${st.month_grid.weeks[week].week}", .Fill, .Fixed(32.0), head)
+            for day in 0..7 { day_cell(st, mut v, p, week * 7 + day) }
+        }
+    }
+}
+
+priv fn drag_msg(kind: ui.DragKind, drag: TimelineDrag) -> Option<Msg> {
+    match kind {
+        .Cancel => .Some(.Drag(.Idle))
+        .End => .Some(.FinishDrag(drag))
+        _ => .Some(.Drag(drag))
+    }
+}
+
+priv fn block_drag(ev: ui.DragEvent, cfg: TimelineConfig, b: TimeBlock, resize: bool) -> Option<Msg> {
+    let line_index = b.line_index
+    if resize {
+        let y = min_to_y(cfg, b.end_min) + ev.dy
+        let end = std.num.max(b.start_min + cfg.snap_min, y_to_snapped_min(cfg, y))
+        return drag_msg(ev.kind, .ResizingEnd { line_index, start_min: b.start_min, cur_end_min: end })
+    }
+    let duration_min = b.end_min - b.start_min
+    let start = y_to_snapped_min(cfg, min_to_y(cfg, b.start_min) + ev.dy)
+    let offset = ((ev.start_y - ev.rect.y) * 60.0 / cfg.hour_height_pt).to_i32()
+    let limit = cfg.end_hour * 60
+    drag_msg(ev.kind, .Moving {
+        line_index, grab_offset_min: offset, duration_min,
+        cur_start_min: std.num.min(start, limit - std.num.min(duration_min, limit))
+    })
+}
+
+priv fn block_card(mut v: ui.View<Msg>, p: DaymarkPalette, cfg: TimelineConfig, placed: PlacedBlock, editable: bool) {
+    let b = placed.block
+    let top = std.num.max(0.0, placed.top_pt)
+    let height = std.num.min(total_height_pt(cfg), placed.top_pt + placed.height_pt) - top
+    if height <= 0.0 { return }
+    let w = 228.0 / placed.lane_count.to_f32()
+    let left = 48.0 + w * placed.lane.to_f32()
+    let done = b.status == .Done
+    let fill = if done { p.accent_soft } else { p.time_block_bg }
+    let ink = if done { p.accent } else { p.time_block }
+    let times = format_time_range(TimeRange { start_min: b.start_min, end_min: b.end_min })
+    let card = v.style(ui.Style { bg: .Some(fill), radius: 6.0, clip_children: true })
+    v.col_at("card", b.line_index, ui.Box { pad: ui.Insets { top: top + 8.0, left } }) { mut v =>
+        v.col("body", ui.Box {
+            w: .Fixed(std.num.max(1.0, w - 3.0)), h: .Fixed(std.num.max(1.0, height - 2.0)),
+            style: card, pad: ui.Insets.xy(5.0, 0.0)
+        }) { mut v =>
+            if editable { v.on_drag { ev => block_drag(ev, cfg, b, false) } }
+            v.row("title", ui.Box { h: if height >= 56.0 { .Hug } else { .Fill }, pad: ui.Insets { top: if height >= 56.0 { 6.0 } else { 0.0 } }, align: .Center, gap: 4.0 }) { mut v =>
+                if w > 38.0 {
+                    v.text("check", if done { "✓" } else { "○" }, label_style(mut v, ink, 14.0, ui.FACE_MEDIUM))
+                    if editable { v.on_click(.Toggle(b.line_index)) }
+                }
+                let h: ui.Sizing = if height > 56.0 { .Hug } else { .Fixed(16.0) }
+                let style = label_style(mut v, ink, 12.0, ui.FACE_MEDIUM)
+                if b.title.is_empty() { v.text_box("title", times, .Fill, h, style) }
+                else { v.text_box("title", b.title, .Fill, h, style) }
+            }
+            if height >= 36.0 && w >= 98.0 {
+                v.text_box("time", times, .Fill, .Fixed(12.0), label_style(mut v, ink, 10.0, ui.FACE_MONO))
+            }
+            if height >= 56.0 { v.space() }
+            if !editable { return }
+            v.row("resize", ui.Box { h: .Fixed(6.0), align: .Center, justify: .Center }) { mut v =>
+                v.on_drag { ev => block_drag(ev, cfg, b, true) }
+                v.rect("grip", ui.Box { w: .Fixed(22.0), h: .Fixed(2.0), style: v.style(ui.Style { bg: .Some(ink), opacity: 0.52 }) })
+            }
+        }
+    }
+}
+
+priv fn timeline(st: AppState, mut v: ui.View<Msg>, p: DaymarkPalette) {
+    let cfg = st.timeline_cfg
+    let height = total_height_pt(cfg)
+    v.stack("hours", ui.Box { h: .Fixed(height + 18.0) }) { mut v =>
+        v.col("lines", ui.Box {}) { mut v =>
+            for hour in cfg.start_hour..=cfg.end_hour {
+                v.row_ix(hour.to_u64(), ui.Box { h: .Fixed(cfg.hour_height_pt), gap: 6.0 }) { mut v =>
+                    v.text_box("time", format_min_hhmm(hour * 60), .Fixed(42.0), .Fixed(16.0), label_style(mut v, p.text_subtle, 11.0, ui.FACE_MONO))
+                    v.col("line", ui.Box { pad: ui.Insets { top: 8.0 } }) { mut v => rule(mut v, p) }
+                }
+            }
+        }
+        v.col("canvas", ui.Box { pad: ui.Insets { top: 8.0, left: 48.0 } }) { mut v =>
+            v.rect("create", ui.Box { h: .Fixed(height) })
+            if st.editor_mode == .Read { return }
+            v.on_drag { ev =>
+                let anchor_min = y_to_snapped_min(cfg, ev.start_y - ev.rect.y)
+                let cur_min = y_to_snapped_min(cfg, ev.y - ev.rect.y)
+                drag_msg(ev.kind, .Creating { anchor_min, cur_min })
+            }
+        }
+        for block in st.placed_blocks { block_card(mut v, p, cfg, block, st.editor_mode == .Edit) }
+        if st.selected_date == st.today && st.now_min >= cfg.start_hour * 60 && st.now_min < cfg.end_hour * 60 {
+            v.row("now", ui.Box { align: .Center, pad: ui.Insets { top: min_to_y(cfg, st.now_min) } }) { mut v =>
+                v.row("badge", ui.Box { w: .Fixed(40.0), h: .Fixed(17.0), align: .Center, justify: .Center, style: v.style(ui.Style { bg: .Some(p.now_line), radius: 6.0 }) }) { mut v =>
+                    v.text("now", "Now", label_style(mut v, p.bg, 11.0, ui.FACE_SEMIBOLD))
+                }
+                v.rect("marker", ui.Box { h: .Fixed(2.0), style: v.style(ui.Style { bg: .Some(p.now_line) }) })
+            }
+        }
+        if drag_preview(st.timeline_drag) is .Some(range) {
+            let y = min_to_y(cfg, range.start_min)
+            let h = min_to_y(cfg, range.end_min) - y
+            v.col("preview", ui.Box { pad: ui.Insets { left: 48.0, top: y + 8.0 } }) { mut v =>
+                let style = v.style(ui.Style { bg: .Some(p.accent_soft), opacity: 0.9, radius: 5.0, border_w: 1.0, border: .Some(p.accent) })
+                v.col("ghost", ui.Box { h: .Fixed(h), style, align: .Center }) { mut v =>
+                    v.text("label", format_time_range(range), label_style(mut v, p.accent, 11.0, ui.FACE_MONO))
+                }
+            }
+        }
+    }
+}
+
+priv fn outline_panel(st: AppState, mut v: ui.View<Msg>, p: DaymarkPalette) {
+    v.scroll("outline", ui.Box { h: .Fill, gap: 3.0 }) { mut v =>
+        if st.outline.is_empty() {
+            v.text("empty", "Add # headings to build an outline", label_style(mut v, p.text_subtle, 12.0, ui.FACE_REGULAR))
+            return
+        }
+        for i in 0..st.outline.len() {
+            let item = st.outline[i]
+            let indent = (std.num.min(item.level, 5u8) - 1u8).to_f32() * 12.0
+            let face = if item.level == 1 { ui.FACE_SEMIBOLD } else { ui.FACE_REGULAR }
+            let ink = if item.level == 1 { p.heading } else { p.text_muted }
+            v.row_ix(i, ui.Box {
+                h: .Fixed(26.0), align: .Center, pad: ui.Insets { left: indent + 6.0, right: 6.0 },
+                style: v.style(ui.Style { hover_bg: .Some(p.surface_alt), radius: 6.0 })
+            }) { mut v =>
+                v.text_box("text", item.text, .Fill, .Fixed(18.0), label_style(mut v, ink, 13.0, face))
+            }
+            v.on_click(.JumpLine(item.line))
+        }
+    }
+}
+
+priv fn rail_tab_chip(mut v: ui.View<Msg>, p: DaymarkPalette, label: str, tab: RailTab, active: bool) {
+    let bg = if active { p.accent_soft } else { p.surface_alt }
+    let ink = if active { p.accent } else { p.text_muted }
+    v.row(label, ui.Box {
+        w: .Hug, h: .Fixed(22.0), pad: ui.Insets.xy(8.0, 0.0), align: .Center,
+        style: v.style(ui.Style { bg: .Some(bg), radius: 6.0 })
+    }) { mut v =>
+        v.text("label", label, label_style(mut v, ink, 11.0, ui.FACE_SEMIBOLD))
+    }
+    v.on_click(.SetRailTab(tab))
+}
+
+priv fn draw_rail(st: AppState, mut v: ui.View<Msg>, p: DaymarkPalette) {
+    let daily = st.active_note_kind == "daily"
+    let show_outline = !daily || st.rail_tab == .Outline
+    v.col("rail", ui.Box {
+        w: .Fixed(RAIL_WIDTH), h: .Fill, pad: ui.Insets.xy(17.0, 14.0), gap: 10.0,
+        style: v.style(ui.Style { bg: .Some(p.surface) })
+    }) { mut v =>
+        calendar(st, mut v, p)
+        rule(mut v, p)
+        v.row("heading", ui.Box { h: .Fixed(30.0), align: .Center, gap: 6.0 }) { mut v =>
+            if daily {
+                rail_tab_chip(mut v, p, "Timeline", .Timeline, st.rail_tab == .Timeline)
+                rail_tab_chip(mut v, p, "Outline", .Outline, st.rail_tab == .Outline)
+                v.space()
+                if !show_outline && st.editor_mode == .Edit {
+                    v.text("hint", "Drag to schedule", label_style(mut v, p.text_subtle, 11.0, ui.FACE_MEDIUM))
+                }
+            } else {
+                v.text("title", "Outline", label_style(mut v, p.heading, 16.0, ui.FACE_SEMIBOLD))
+                v.space()
+                v.text("count", "${st.outline.len()}", label_style(mut v, p.text_subtle, 11.0, ui.FACE_MEDIUM))
+            }
+        }
+        if show_outline { outline_panel(st, mut v, p) }
+        else { v.scroll("schedule", ui.Box.fill()) { mut v => timeline(st, mut v, p) } }
+    }
+}

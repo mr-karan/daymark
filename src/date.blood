@@ -1,0 +1,86 @@
+namespace daymark
+
+@derive(Copy, Eq, Show)
+pub struct DayDate { pub year: i32, pub month: u8, pub day: u8 }
+
+@derive(Copy, Eq, Show)
+pub struct IsoWeek { pub year: i32, pub week: u8 }
+
+@derive(Copy, Eq, Show)
+pub struct MonthCell { pub date: DayDate, pub in_month: bool, pub is_today: bool }
+
+pub struct MonthGrid {
+    pub year: i32
+    pub month: u8
+    pub weeks: Vec<IsoWeek>
+    pub cells: Vec<MonthCell>
+}
+
+priv fn civil(d: DayDate) -> std.time.Date {
+    std.time.Date { year: d.year, month: std.time.Month(d.month), day: std.time.Day(d.day) }
+}
+
+priv fn day_date(d: std.time.Date) -> DayDate {
+    DayDate { year: d.year, month: d.month, day: d.day }
+}
+
+pub fn note_id(d: DayDate) -> str { "daily/${format_iso(d)}" }
+
+pub fn format_iso(d: DayDate) -> str { std.time.format_date(civil(d)) }
+
+pub fn parse_iso(s: str) -> Option<DayDate> {
+    let .Ok(d) = try std.time.parse_date(s) else { return .None }
+    .Some(day_date(d))
+}
+
+pub fn add_days(d: DayDate, delta: i64) -> DayDate {
+    day_date(std.time.add_days(civil(d), delta))
+}
+
+pub fn prev_month(year: i32, month: u8) -> (i32, u8) {
+    if month == 1 { (year - 1, 12) } else { (year, month - 1) }
+}
+
+pub fn next_month(year: i32, month: u8) -> (i32, u8) {
+    if month == 12 { (year + 1, 1) } else { (year, month + 1) }
+}
+
+// The epoch was a Thursday, three days after Monday.
+priv fn monday_offset(day: i64) -> i64 { ((day + 3) % 7 + 7) % 7 }
+
+pub fn iso_week(d: DayDate) -> IsoWeek {
+    let day = std.time.days_from_civil(civil(d))
+    let thursday = day - monday_offset(day) + 3
+    let year = std.time.civil_from_days(thursday).year
+    let jan1 = std.time.days_from_civil(std.time.Date { year, month: 1, day: 1 })
+    IsoWeek { year, week: ((thursday - jan1) / 7 + 1).to_u8() }
+}
+
+pub fn month_grid(year: i32, month: u8, today: DayDate) -> MonthGrid {
+    let first = std.time.days_from_civil(civil(DayDate { year, month, day: 1 }))
+    let start = first - monday_offset(first)
+    let weeks = Vec.with_capacity<IsoWeek>(6)
+    let cells = Vec.with_capacity<MonthCell>(42)
+    for i in 0..42 {
+        let date = day_date(std.time.civil_from_days(start + i.to_i64()))
+        if i % 7 == 0 { weeks.push(iso_week(date)) }
+        cells.push(MonthCell { date, in_month: date.month == month, is_today: date == today })
+    }
+    MonthGrid { year, month, weeks, cells }
+}
+
+pub fn weekday_name(d: DayDate) -> str { std.time.weekday_long(std.time.weekday(civil(d))) }
+
+pub fn weekday_short(d: DayDate) -> str { std.time.weekday_short(std.time.weekday(civil(d))) }
+
+pub fn month_name(month: u8) -> str { std.time.month_long(std.time.Month(month)) }
+
+pub fn from_epoch_ms(ms: i64) -> DayDate {
+    let days = ms / 86400000
+    let floor_days = if ms % 86400000 < 0 { days - 1 } else { days }
+    day_date(std.time.civil_from_days(floor_days))
+}
+
+pub fn today_utc() -> DayDate needs { std.sys.Clock } {
+    from_epoch_ms(std.time.wall_ns() / 1000000)
+}

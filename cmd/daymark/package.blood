@@ -1,0 +1,14 @@
+/// `daymark_cmd`: thin binary root wiring host capabilities into `daymark.run_main()`.
+Package {
+    name: "daymark_cmd"
+    entry: "daymark_cmd.main"
+    caps: [.Fs, .Clock, .Env, .Stdio]
+    deps: [
+        Dep { name: "daymark", caps: [.Fs, .Clock, .Env, .Stdio], allow_ffi: true }
+        Dep { name: "ui", allow_ffi: true }
+        Dep { name: "ui.app", allow_ffi: true }
+    ]
+    batches: [
+        Batch { name: "daymark_cmd", include: ["cmd/daymark/*.blood"] }
+    ]
+}

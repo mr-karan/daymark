@@ -1,0 +1,22 @@
+namespace daymark
+
+test "image parser and path resolver enforce local workspace confinement" {
+    assert parse_image_line("![Logo](logo.png)") is .Some(r) && r.alt == "Logo" && r.asset == "logo.png"
+    assert parse_image_line("![[map.png|Trail map]]") is .Some(w) && w.alt == "Trail map" && w.asset == "map.png"
+    assert parse_image_line("![[sketch.png]]") is .Some(s) && s.alt.is_empty() && s.asset == "sketch.png"
+    assert parse_image_line("plain text").is_none()
+    provide { std.sys.SystemFs, std.sys.SystemEnv } {
+        let tmp = std.r#test.TempDir.with_prefix("daymark-img")?
+        defer std.r#test.TempDir.close_quiet(move tmp)
+        let home = tmp.path()
+        std.sys.Fs.make_dir_all("$home/assets")?
+        std.sys.write_text("$home/assets/ok.png", "png")?
+        std.sys.write_text("$home-outside.png", "nope")?
+        std.sys.Fs.symlink("$home-outside.png", "$home/escape.png")?
+        assert resolve_image_path(home, "ok.png") is .Some(p) && p.ends_with("/assets/ok.png")
+        assert resolve_image_path(home, "../x.png").is_none()
+        assert resolve_image_path(home, "https://example.com/a.png").is_none()
+        assert resolve_image_path(home, "/etc/hosts").is_none()
+        assert resolve_image_path(home, "escape.png").is_none()
+    }
+}

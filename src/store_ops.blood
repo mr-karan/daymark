@@ -1,0 +1,125 @@
+namespace daymark
+
+@derive(std.Json)
+pub struct RenameResult {
+    pub old_id: str
+    pub new_id: str
+    pub title: str
+    pub rev: i64
+    pub links_updated: u64
+    pub notes_updated: u64
+}
+
+priv fn kind_for_id(id: str, fallback: str) -> str {
+    if id.starts_with("daily/") { "daily" }
+    else if id.starts_with("projects/") { "project" }
+    else if fallback == "daily" || fallback == "project" { "note" }
+    else { fallback.clone() }
+}
+
+priv fn load_meta_rows(mut tx: bsqlite.Database) -> Vec<NoteMeta> needs { std.sys.Fs } fails { bsqlite.Error } {
+    let rows = tx.query("SELECT id,kind,title,updated_ms,rev FROM notes ORDER BY id")?
+    let out = Vec.with_capacity<NoteMeta>(rows.len())
+    for row in rows.rows {
+        out.push(NoteMeta {
+            id: store_text(row, 0)?, kind: store_text(row, 1)?, title: store_text(row, 2)?,
+            updated_ms: store_int(row, 3)?, rev: store_int(row, 4)?, open_tasks: 0, done_tasks: 0
+        })
+    }
+    out
+}
+
+pub fn patch_line_body(body: str, line_index: u64, expect: str, replacement: str) -> str fails { bsqlite.Error } {
+    if replacement.contains("\n") || replacement.contains("\r") { fail bsqlite.Error.Usage }
+    let newline = if body.contains("\r\n") { "\r\n" } else { "\n" }
+    let lines = body.split(newline)
+    if line_index >= lines.len() { fail bsqlite.Error.NotFound }
+    if !expect.is_empty() && !lines[line_index].contains(expect) { fail bsqlite.Error.Mismatch }
+    lines[line_index] = replacement.clone()
+    std.text.join(lines, newline)
+}
+
+pub fn WorkspaceStore.patch_note_line(mut s: WorkspaceStore, raw_id: str, line_index: u64, expect: str, replacement: str, now_ms: i64, expected_rev: Option<i64> = .None) -> StoredNote needs { std.sys.Fs } fails { bsqlite.Error, RevisionConflict } {
+    let id = canonical_note_id(raw_id)
+    validate_note_id(id)?
+    s.db.transaction_immediate(|mut tx: bsqlite.Database| -> StoredNote {
+        let rows = tx.query_params("SELECT kind,title,body,rev FROM notes WHERE id=?", [bsqlite.OwnedVal.text(id)])?
+        let .Some(row) = rows.get(0) else { fail bsqlite.Error.NotFound }
+        let kind = store_text(row, 0)?
+        let title = store_text(row, 1)?
+        let body = store_text(row, 2)?
+        let rev = store_int(row, 3)?
+        if expected_rev is .Some(expected) && expected != rev { fail RevisionConflict { expected, actual: rev } }
+        let next = patch_line_body(body, line_index, expect, replacement)?
+        let w = open_note_writer(mut tx)?
+        defer close_note_writer(move w, mut tx)?
+        let new_rev = write_note_tx(mut w, mut tx, id, kind, title, next, now_ms, .Some(rev))?
+        StoredNote { id: id.clone(), kind, title, body: next, updated_ms: now_ms, rev: new_rev }
+    })?
+}
+
+pub fn WorkspaceStore.rename_note(mut s: WorkspaceStore, raw_old: str, raw_new: str, new_title: Option<str>, now_ms: i64, expected_rev: Option<i64> = .None) -> RenameResult needs { std.sys.Fs } fails { bsqlite.Error, RevisionConflict } {
+    let old_id = canonical_note_id(raw_old)
+    let new_id = canonical_note_id(raw_new)
+    validate_note_id(old_id)?
+    validate_note_id(new_id)?
+    s.db.transaction_immediate(|mut tx: bsqlite.Database| -> RenameResult {
+        let rows = tx.query_params("SELECT kind,title,body,rev FROM notes WHERE id=?", [bsqlite.OwnedVal.text(old_id)])?
+        let .Some(row) = rows.get(0) else { fail bsqlite.Error.NotFound }
+        let old_kind = store_text(row, 0)?
+        let old_title = store_text(row, 1)?
+        let body = store_text(row, 2)?
+        let old_rev = store_int(row, 3)?
+        if expected_rev is .Some(expected) && expected != old_rev { fail RevisionConflict { expected, actual: old_rev } }
+        let next_title = match new_title {
+            .Some(t) => if t.trim().is_empty() { old_title.clone() } else { t.trim() }
+            .None => if old_id != new_id { note_stem(new_id) } else { old_title.clone() }
+        }
+        if old_id == new_id && next_title == old_title { fail bsqlite.Error.Usage }
+        let old_lower = std.text.lower(old_id)
+        let new_lower = std.text.lower(new_id)
+        if old_lower != new_lower {
+            let clash = tx.query_params("SELECT id FROM notes WHERE id_lower=?", [bsqlite.OwnedVal.text(new_lower)])?
+            if !clash.is_empty() { fail bsqlite.Error.Usage }
+        }
+        if old_rev == std.i64.MAX { fail bsqlite.Error.IntegerOverflow }
+        let before = load_meta_rows(mut tx)?
+        let rev_rows = tx.query_params("SELECT rev,body,saved_ms FROM note_revisions WHERE note_id=? ORDER BY rev ASC", [bsqlite.OwnedVal.text(old_id)])?
+        let next_kind = kind_for_id(new_id, old_kind)
+        let next_rev = old_rev + 1
+        // Copy revisions around delete/insert so FK ON DELETE CASCADE works for both case-only and cross-id renames.
+        let _ = tx.exec_params("DELETE FROM notes WHERE id=?", [bsqlite.OwnedVal.text(old_id)])?
+        let _ = tx.exec_params(
+            "INSERT INTO notes(id,kind,title,body,updated_ms,rev,id_lower) VALUES(?,?,?,?,?,?,?)",
+            [bsqlite.OwnedVal.text(new_id), bsqlite.OwnedVal.text(next_kind), bsqlite.OwnedVal.text(next_title),
+                bsqlite.OwnedVal.text(body), .Int(now_ms), .Int(next_rev), bsqlite.OwnedVal.text(new_lower)]
+        )?
+        let insert_rev = tx.prepare("INSERT INTO note_revisions(note_id,rev,body,saved_ms) VALUES(?,?,?,?)")?
+        defer { let _ = try end_statement(move insert_rev, mut tx) }
+        for r in rev_rows.rows {
+            insert_rev.bind(1, bsqlite.OwnedVal.text(new_id))?
+            insert_rev.bind(2, .Int(store_int(r, 0)?))?
+            insert_rev.bind(3, bsqlite.OwnedVal.text(store_text(r, 1)?))?
+            insert_rev.bind(4, .Int(store_int(r, 2)?))?
+            run_write(mut insert_rev, mut tx)?
+        }
+        let after = load_meta_rows(mut tx)?
+        let linked = tx.query("SELECT id,kind,title,body,rev FROM notes WHERE body LIKE '%[[%'")?
+        let links_updated = 0u64
+        let notes_updated = 0u64
+        let w = open_note_writer(mut tx)?
+        defer close_note_writer(move w, mut tx)?
+        let spec = RenameSpec { old_id: old_id.clone(), new_id: new_id.clone(), new_title: next_title.clone() }
+        for lr in linked.rows {
+            let lid = store_text(lr, 0)?
+            let lbody = store_text(lr, 3)?
+            let (rewritten, count) = rewrite_wikilinks(lbody, spec, before.view_of(), after.view_of())
+            if count > 0 {
+                let _ = write_note_tx(mut w, mut tx, lid, store_text(lr, 1)?, store_text(lr, 2)?, rewritten, now_ms, .Some(store_int(lr, 4)?))?
+                links_updated += count
+                notes_updated += 1
+            }
+        }
+        RenameResult { old_id, new_id, title: next_title, rev: next_rev, links_updated, notes_updated }
+    })?
+}

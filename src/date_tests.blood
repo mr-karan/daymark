@@ -1,0 +1,47 @@
+namespace daymark
+
+test "strict ISO dates respect leap centuries and padded years" {
+    let leap = DayDate { year: 2000, month: 2, day: 29 }
+    assert(parse_iso("2000-02-29") == .Some(leap))
+    assert(note_id(leap) == "daily/2000-02-29")
+    assert(format_iso(add_days(leap, 1)) == "2000-03-01")
+    assert(format_iso(add_days(leap, -1)) == "2000-02-28")
+    assert(format_iso(DayDate { year: 7, month: 3, day: 2 }) == "0007-03-02")
+    for s in ["1900-02-29", "2025-02-29", "2000-02-30", "2024-1-01", "2024-04-31", "2024-12-01!"] {
+        assert(parse_iso(s).is_none())
+    }
+}
+
+test "ISO week follows the Thursday across New Year" {
+    let old = IsoWeek { year: 2020, week: 53 }
+    for n in 0..7 {
+        assert(iso_week(add_days(DayDate { year: 2020, month: 12, day: 28 }, n.to_i64())) == old)
+    }
+    assert(iso_week(DayDate { year: 2021, month: 1, day: 4 }) == IsoWeek { year: 2021, week: 1 })
+    assert(iso_week(DayDate { year: 2014, month: 12, day: 29 }) == IsoWeek { year: 2015, week: 1 })
+    assert(iso_week(DayDate { year: 1969, month: 12, day: 31 }) == IsoWeek { year: 1970, week: 1 })
+}
+
+test "calendar includes adjacent months in six Monday-first weeks" {
+    let grid = month_grid(2021, 1, DayDate { year: 2021, month: 1, day: 1 })
+    assert(grid.cells.len() == 42 && grid.weeks.len() == 6)
+    assert(grid.weeks[0] == IsoWeek { year: 2020, week: 53 })
+    assert(grid.weeks[5] == IsoWeek { year: 2021, week: 5 })
+    assert(weekday_name(grid.cells[0].date) == "Monday")
+    assert(weekday_short(grid.cells[41].date) == "Sun")
+    assert(!grid.cells[0].in_month && !grid.cells[0].is_today)
+    assert(grid.cells[4].in_month && grid.cells[4].is_today)
+    assert(format_iso(grid.cells[41].date) == "2021-02-07")
+    assert(month_name(2) == "February")
+    let (py, pm) = prev_month(2021, 1)
+    let (ny, nm) = next_month(py, pm)
+    assert(py == 2020 && pm == 12 && ny == 2021 && nm == 1)
+}
+
+test "UTC day uses floor division before the epoch" {
+    assert(format_iso(from_epoch_ms(-86400001)) == "1969-12-30")
+    assert(format_iso(from_epoch_ms(-86400000)) == "1969-12-31")
+    assert(format_iso(from_epoch_ms(-1)) == "1969-12-31")
+    assert(format_iso(from_epoch_ms(0)) == "1970-01-01")
+    assert(format_iso(from_epoch_ms(86400000)) == "1970-01-02")
+}

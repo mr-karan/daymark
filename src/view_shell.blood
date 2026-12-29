@@ -1,0 +1,220 @@
+namespace daymark
+
+priv const RAIL_WIDTH: f32 = 310.0
+priv const CENTER_PAD: f32 = 26.0
+
+priv fn sidebar_visible(st: AppState, width: f32) -> bool { st.sidebar_open && width >= 1060.0 }
+priv fn rail_visible(width: f32) -> bool { width >= 840.0 }
+
+priv fn label_style(mut v: ui.View<Msg>, ink: ui.Color, size: f32, face: u8) -> ui.StyleId {
+    v.style(ui.Style { color: .Some(ink), font: ui.Font.sized(size, face) })
+}
+
+priv fn rule(mut v: ui.View<Msg>, p: DaymarkPalette) {
+    v.rect("rule", ui.Box { h: .Fixed(1.0), style: v.style(ui.Style { bg: .Some(p.border) }) })
+}
+
+priv fn chip(mut v: ui.View<Msg>, key: str, label: str, bg: ui.Color, ink: ui.Color) {
+    v.row(key, ui.Box {
+        w: .Hug, h: .Fixed(26.0), pad: ui.Insets.xy(9.0, 0.0), align: .Center,
+        style: v.style(ui.Style { bg: .Some(bg), radius: 7.0 })
+    }) { mut v =>
+        v.text("caption", label, label_style(mut v, ink, 12.0, ui.FACE_MEDIUM))
+    }
+}
+
+priv fn action(mut v: ui.View<Msg>, p: DaymarkPalette, key: str, label: str, move msg: Msg) {
+    chip(mut v, key, label, p.surface_alt, p.text)
+    v.on_click(move msg)
+}
+
+priv fn symbol(mut v: ui.View<Msg>, name: str, ink: ui.Color) {
+    if std.os.target_os() == 1u8 {
+        v.system_symbol("icon", name, 18.0, 14.0, 2u8, .Color { color: ink })
+        return
+    }
+    let glyph = match name {
+        "magnifyingglass" => "⚲"
+        "calendar" => "▦"
+        "plus.circle" => "⊕"
+        "doc.text" => "▤"
+        "circle" => "○"
+        "arrow.right.circle" => "→"
+        "xmark.circle" => "×"
+        "checkmark.circle" => "☑"
+        "checkmark.circle.fill" => "✓"
+        "chart.bar" => "▥"
+        "person.2" => "@"
+        "rectangle.3.offgrid" => "▧"
+        "folder" => "▱"
+        "plus" => "+"
+        "paintpalette" => "◐"
+        "square.and.arrow.up" => "↑"
+        "externaldrive" => "▰"
+        "sidebar.left" => "◫"
+        _ => "○"
+    }
+    v.text_box("icon", glyph, .Fixed(18.0), .Fixed(18.0), label_style(mut v, ink, 14.0, ui.FACE_REGULAR))
+}
+
+priv fn nav(mut v: ui.View<Msg>, key: str, icon: str, p: DaymarkPalette, title: str, hint: str, selected: bool, move msg: Msg) {
+    let ink = if selected { p.accent } else { p.text }
+    let bg = if selected { p.accent_soft } else { p.sidebar_bg }
+    v.row(key, ui.Box {
+        h: .Fixed(32.0), align: .Center, pad: ui.Insets.xy(10.0, 0.0), gap: 9.0,
+        style: v.style(ui.Style { bg: .Some(bg), hover_bg: .Some(p.surface_alt), radius: 8.0 })
+    }) { mut v =>
+        symbol(mut v, icon, if selected { ink } else { p.text_muted })
+        v.text_box("name", title, .Fill, .Fixed(21.0), label_style(mut v, ink, 13.0, ui.FACE_MEDIUM))
+        if !hint.is_empty() { v.text("hint", hint, label_style(mut v, p.text_subtle, 12.0, ui.FACE_REGULAR)) }
+    }
+    v.on_click(move msg)
+}
+
+priv fn note_section(st: AppState, mut v: ui.View<Msg>, p: DaymarkPalette, kind: str, heading: str, icon: str) {
+    v.col(kind, ui.Box { gap: 2.0, pad: ui.Insets { top: 14.0 } }) { mut v =>
+        v.row("header", ui.Box { pad: ui.Insets.xy(10.0, 5.0) }) { mut v =>
+            v.text("label", heading, label_style(mut v, p.text_subtle, 11.0, ui.FACE_SEMIBOLD))
+        }
+        for n in st.notes {
+            if n.kind != kind { continue }
+            let active = st.main_view == .Editor && n.id == st.active_note_id
+            let pending = if active { st.summary.open_tasks } else { n.open_tasks }
+            let hint = if pending == 0 { "" } else { "$pending" }
+            nav(mut v, n.id, icon, p, n.title, hint, active, .Open(n.id.clone()))
+        }
+    }
+}
+
+priv fn sidebar(st: AppState, mut v: ui.View<Msg>, p: DaymarkPalette) {
+    let mac = std.os.target_os() == 1u8
+    v.col("sidebar", ui.Box {
+        w: .Fixed(st.sidebar_w), h: .Fill, pad: ui.Insets.xy(14.0, 16.0), gap: 4.0,
+        style: v.style(ui.Style { bg: .Some(p.sidebar_bg) })
+    }) { mut v =>
+        v.row("brand", ui.Box { h: .Fixed(48.0), pad: ui.Insets.xy(8.0, 0.0), gap: 10.0, align: .Center }) { mut v =>
+            if mac { v.system_symbol("mark", "sunrise.fill", 27.0, 22.0, 2u8, .Color { color: p.accent }) }
+            else { v.text_box("mark", "☀", .Fixed(27.0), .Fixed(27.0), label_style(mut v, p.accent, 22.0, ui.FACE_REGULAR)) }
+            v.text("name", "Daymark", label_style(mut v, p.heading, 20.0, ui.FACE_SEMIBOLD))
+        }
+        nav(mut v, "find", "magnifyingglass", p, "Search", if mac { "⌘K" } else { "^K" }, false, .Palette)
+        nav(mut v, "today", "calendar", p, "Today", if mac { "⌘T" } else { "^T" }, false, .Day(st.today))
+        nav(mut v, "capture", "plus.circle", p, "Quick Capture", if mac { "⌘J" } else { "^J" }, false, .Capture)
+        v.scroll("notes", ui.Box.fill()) { mut v =>
+            nav(mut v, "edit", "doc.text", p, "Editor", if mac { "⌘1" } else { "^1" }, st.main_view == .Editor, .View(.Editor))
+            nav(mut v, "tasks", "checkmark.circle", p, "Open Tasks", if mac { "⌘2" } else { "^2" }, st.main_view == .Tasks, .View(.Tasks))
+            nav(mut v, "review", "chart.bar", p, "Weekly Review", if mac { "⌘3" } else { "^3" }, st.main_view == .Review, .View(.Review))
+            nav(mut v, "people", "person.2", p, "People & Tags", if mac { "⌘4" } else { "^4" }, st.main_view == .People, .View(.People))
+            nav(mut v, "board", "rectangle.3.offgrid", p, "Project Board", if mac { "⌘5" } else { "^5" }, st.main_view == .Board, .View(.Board))
+            note_section(st, mut v, p, "daily", "DAILY NOTES", "calendar")
+            note_section(st, mut v, p, "project", "PROJECTS", "folder")
+            note_section(st, mut v, p, "note", "NOTES", "doc.text")
+        }
+        nav(mut v, "new", "plus", p, "New note", if mac { "⌘N" } else { "^N" }, false, .NewNote)
+        rule(mut v, p)
+        nav(mut v, "theme", "paintpalette", p, "Themes", if mac { "⇧⌘T" } else { "⇧^T" }, false, .Themes)
+        nav(mut v, "export", "square.and.arrow.up", p, "Export Markdown", "", false, .Export)
+        nav(mut v, "backup", "externaldrive", p, "Back up database", "", false, .Backup)
+    }
+}
+
+priv fn shortcuts(st: AppState, mut v: ui.View<Msg>) {
+    let cmd = ui.Mods { cmd: true }
+    v.key(.Char { ch: 113 }, cmd, .Quit)
+    v.key(.Escape, ui.Mods {}, .Dismiss)
+    if st.overlay != .Closed { return }
+    v.key(.Char { ch: 101 }, cmd, .ToggleReadMode)
+    if std.os.target_os() == 1u8 {
+        v.key(.Char { ch: 101 }, ui.Mods { ctrl: true }, .ToggleReadMode)
+    }
+    v.key(.Char { ch: 106 }, cmd, .Capture)
+    v.key(.Char { ch: 116 }, ui.Mods { cmd: true, shift: true }, .Themes)
+    v.key(.Char { ch: 49 }, cmd, .View(.Editor))
+    v.key(.Char { ch: 50 }, cmd, .View(.Tasks))
+    v.key(.Char { ch: 51 }, cmd, .View(.Review))
+    v.key(.Char { ch: 52 }, cmd, .View(.People))
+    v.key(.Char { ch: 53 }, cmd, .View(.Board))
+    v.key(.Char { ch: 107 }, cmd, .Palette)
+    v.key(.Char { ch: 115 }, cmd, .Save)
+    v.key(.Char { ch: 116 }, cmd, .Day(st.today))
+    v.key(.Char { ch: 91 }, cmd, .Offset(-1))
+    v.key(.Char { ch: 93 }, cmd, .Offset(1))
+    v.key(.Char { ch: 110 }, cmd, .NewNote)
+    v.key(.Char { ch: 92 }, cmd, .Sidebar)
+    v.key(.Char { ch: 104 }, cmd, .History)
+    v.key(.Char { ch: 102 }, cmd, .OpenFind)
+    if st.find_open {
+        v.key(.Char { ch: 103 }, cmd, .FindStep(1))
+        v.key(.Char { ch: 103 }, ui.Mods { cmd: true, shift: true }, .FindStep(-1))
+    }
+    v.key(.Char { ch: 108 }, ui.Mods { cmd: true, shift: true }, .ToggleLivePreview)
+    v.key(.Char { ch: 114 }, ui.Mods { cmd: true, shift: true }, .OpenRename)
+    v.key(.F { n: 2 }, ui.Mods {}, .OpenRename)
+    v.key(.Char { ch: 91 }, ui.Mods { cmd: true, opt: true }, .NavBack)
+    v.key(.Char { ch: 93 }, ui.Mods { cmd: true, opt: true }, .NavForward)
+    if std.os.target_os() != 1u8 {
+        v.key(.Left, ui.Mods { opt: true }, .NavBack)
+        v.key(.Right, ui.Mods { opt: true }, .NavForward)
+    }
+    v.key(.Char { ch: 100 }, ui.Mods { cmd: true, shift: true }, .Theme)
+}
+
+priv fn center(st: AppState, mut v: ui.View<Msg>, p: DaymarkPalette) {
+    v.col("center", ui.Box { h: .Fill, pad: ui.Insets.xy(CENTER_PAD, 0.0) }) { mut v =>
+        v.row("toolbar", ui.Box { h: .Fixed(62.0), align: .Center, gap: 10.0 }) { mut v =>
+            symbol(mut v, "sidebar.left", p.text_muted)
+            v.on_click(.Sidebar)
+            v.text("kind", if st.active_note_kind == "daily" { "Daily notes" } else { "Workspace" }, label_style(mut v, p.text_muted, 13.0, ui.FACE_MEDIUM))
+            if !st.nav_back.is_empty() { action(mut v, p, "back", "←", .NavBack) }
+            if !st.nav_forward.is_empty() { action(mut v, p, "fwd", "→", .NavForward) }
+            v.space()
+            action(mut v, p, "prev", "‹", .Offset(-1))
+            action(mut v, p, "today", "Today", .Day(st.today))
+            action(mut v, p, "next", "›", .Offset(1))
+        }
+        editor_header(st, mut v, p)
+        rule(mut v, p)
+        if st.find_open { draw_find_bar(st, mut v, p) }
+        if st.editor_mode == .Read { draw_reader(st, mut v, p) } else { draw_editor(st, mut v, p) }
+        backlinks(st, mut v, p)
+        v.row("status", ui.Box { h: .Fixed(40.0), align: .Center, gap: 14.0 }) { mut v =>
+            let style = label_style(mut v, p.text_subtle, 12.0, ui.FACE_REGULAR)
+            let mac = std.os.target_os() == 1u8
+            let hint = if st.editor_mode == .Read {
+                if mac { "Reading mode (read-only)  ·  ⌘E / ^E Edit" } else { "Reading mode (read-only)  ·  ^E Edit" }
+            } else if mac { "Markdown  ·  ⌘E / ^E Read  ·  ⌘F Find" } else { "Markdown  ·  ^E Read  ·  ^F Find" }
+            v.text_box("message", if st.status_msg.is_empty() { hint } else { st.status_msg }, .Fill, .Fixed(20.0), style)
+            if st.editor_mode == .Edit {
+                chip(mut v, "live_toggle", if st.live_preview { "Live" } else { "Source" }, p.surface_alt, if st.live_preview { p.accent } else { p.text_muted })
+                v.on_click(.ToggleLivePreview)
+            }
+            v.text("lines", "${st.editor.line_count()} lines", style)
+            if st.editor_mode == .Edit {
+                let pos = st.editor.cursor
+                v.text("position", "Ln ${pos.line + 1}   Col ${pos.col + 1}", style)
+            }
+        }
+    }
+}
+
+pub fn draw_app(st: AppState, mut v: ui.View<Msg>) {
+    let p = st.themes[st.theme_idx].colors
+    shortcuts(st, mut v)
+    v.stack("studio", ui.Box { h: .Fill, style: v.style(ui.Style { bg: .Some(p.bg) }) }) { mut v =>
+        v.row("panes", ui.Box.fill()) { mut v =>
+            if sidebar_visible(st, v.vp().w) {
+                sidebar(st, mut v, p)
+                v.rect("sidebar_split", ui.Box {
+                    w: .Fixed(5.0), h: .Fill,
+                    style: v.style(ui.Style { bg: .Some(p.border.with_alpha(0.35)), hover_bg: .Some(p.accent.with_alpha(0.45)) })
+                })
+                v.on_drag { ev => .Some(.SidebarResize(ev.kind, ev.dx)) }
+            }
+            if st.main_view == .Editor {
+                center(st, mut v, p)
+                if rail_visible(v.vp().w) { draw_rail(st, mut v, p) }
+            } else { draw_planner(st, mut v, p) }
+        }
+        if st.overlay != .Closed { draw_overlay(st, mut v, p) }
+    }
+}

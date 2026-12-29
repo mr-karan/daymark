@@ -1,0 +1,89 @@
+namespace daymark
+
+@derive(Eq, std.Json)
+pub struct UiStateSnapshot {
+    pub active_note_id: str
+    pub active_view: str
+    pub theme_slug: str
+    pub cursor_line: u64 = 0
+    pub cursor_col: u64 = 0
+    pub palette_open: bool = false
+    pub revisions_open: bool = false
+    pub open_tasks: u64 = 0
+    pub done_tasks: u64 = 0
+    pub updated_ms: i64 = 0
+    pub running: bool = true
+}
+
+@derive(std.Json)
+pub struct AgentCommand {
+    pub id: i64
+    pub cmd: str
+    pub payload: str
+    pub status: str
+    pub result: str
+    pub created_ms: i64
+    pub done_ms: i64
+}
+
+pub fn WorkspaceStore.publish_ui_state(mut s: WorkspaceStore, state: UiStateSnapshot) needs { std.sys.Fs } fails { bsqlite.Error } {
+    let _ = s.db.exec_params(
+        "INSERT OR REPLACE INTO ui_state(singleton,active_note_id,active_view,theme_slug,cursor_line,cursor_col,palette_open,revisions_open,open_tasks,done_tasks,updated_ms,running) VALUES(1,?,?,?,?,?,?,?,?,?,?,?)",
+        [bsqlite.OwnedVal.text(state.active_note_id), bsqlite.OwnedVal.text(state.active_view), bsqlite.OwnedVal.text(state.theme_slug),
+            .Int(state.cursor_line.to_i64()), .Int(state.cursor_col.to_i64()), .Int(if state.palette_open { 1 } else { 0 }),
+            .Int(if state.revisions_open { 1 } else { 0 }), .Int(state.open_tasks.to_i64()), .Int(state.done_tasks.to_i64()), .Int(state.updated_ms),
+            .Int(if state.running { 1 } else { 0 })]
+    )?
+}
+
+pub fn WorkspaceStore.read_ui_state(mut s: WorkspaceStore) -> Option<UiStateSnapshot> needs { std.sys.Fs } fails { bsqlite.Error } {
+    let rows = s.db.query("SELECT active_note_id,active_view,theme_slug,cursor_line,cursor_col,palette_open,revisions_open,open_tasks,done_tasks,updated_ms,running FROM ui_state WHERE singleton=1")?
+    let .Some(r) = rows.get(0) else { return .None }
+    .Some(UiStateSnapshot {
+        active_note_id: store_text(r, 0)?, active_view: store_text(r, 1)?, theme_slug: store_text(r, 2)?,
+        cursor_line: store_int(r, 3)?.to_u64(), cursor_col: store_int(r, 4)?.to_u64(),
+        palette_open: store_int(r, 5)? != 0, revisions_open: store_int(r, 6)? != 0,
+        open_tasks: store_int(r, 7)?.to_u64(), done_tasks: store_int(r, 8)?.to_u64(), updated_ms: store_int(r, 9)?,
+        running: store_int(r, 10)? != 0
+    })
+}
+
+pub fn WorkspaceStore.enqueue_agent_command(mut s: WorkspaceStore, cmd: str, payload: str, now_ms: i64) -> i64 needs { std.sys.Fs } fails { bsqlite.Error } {
+    let _ = s.db.exec_params("INSERT INTO agent_commands(cmd,payload,created_ms) VALUES(?,?,?)",
+        [bsqlite.OwnedVal.text(cmd), bsqlite.OwnedVal.text(payload), .Int(now_ms)])?
+    s.db.last_insert_rowid()
+}
+
+priv fn command_row(r: bsqlite.OutRow) -> AgentCommand fails { bsqlite.Error } {
+    AgentCommand {
+        id: store_int(r, 0)?, cmd: store_text(r, 1)?, payload: store_text(r, 2)?, status: store_text(r, 3)?,
+        result: store_text(r, 4)?, created_ms: store_int(r, 5)?, done_ms: store_int(r, 6)?
+    }
+}
+
+pub fn WorkspaceStore.poll_pending_commands(mut s: WorkspaceStore, limit: i64 = 32) -> Vec<AgentCommand> needs { std.sys.Fs } fails { bsqlite.Error } {
+    let rows = s.db.query_params("SELECT id,cmd,payload,status,result,created_ms,done_ms FROM agent_commands WHERE status='pending' ORDER BY id LIMIT ?", [.Int(limit)])?
+    let commands = Vec.new<AgentCommand>()
+    for row in rows.rows { commands.push(command_row(row)?) }
+    commands
+}
+
+pub fn WorkspaceStore.complete_agent_command(mut s: WorkspaceStore, id: i64, result: str, now_ms: i64, status: str = "done") needs { std.sys.Fs } fails { bsqlite.Error } {
+    let _ = s.db.exec_params("UPDATE agent_commands SET status=?,result=?,done_ms=? WHERE id=? AND status='pending'",
+        [bsqlite.OwnedVal.text(status), bsqlite.OwnedVal.text(result), .Int(now_ms), .Int(id)])?
+}
+
+pub fn WorkspaceStore.get_agent_command(mut s: WorkspaceStore, id: i64) -> Option<AgentCommand> needs { std.sys.Fs } fails { bsqlite.Error } {
+    let rows = s.db.query_params("SELECT id,cmd,payload,status,result,created_ms,done_ms FROM agent_commands WHERE id=?", [.Int(id)])?
+    let .Some(r) = rows.get(0) else { return .None }
+    .Some(command_row(r)?)
+}
+
+pub fn WorkspaceStore.expire_pending_commands(mut s: WorkspaceStore, now_ms: i64) needs { std.sys.Fs } fails { bsqlite.Error } {
+    let _ = s.db.exec_params("UPDATE agent_commands SET status='error',result=?,done_ms=? WHERE status='pending' AND created_ms<?",
+        [bsqlite.OwnedVal.text(r#"{"status":"error","message":"Desktop restarted"}"#), .Int(now_ms), .Int(now_ms)])?
+}
+
+pub fn WorkspaceStore.prune_agent_commands(mut s: WorkspaceStore, keep: i64 = 100) needs { std.sys.Fs } fails { bsqlite.Error } {
+    let _ = s.db.exec_params("DELETE FROM agent_commands WHERE id IN (SELECT id FROM agent_commands WHERE status!='pending' ORDER BY id DESC LIMIT -1 OFFSET ?)", [.Int(keep)])?
+}

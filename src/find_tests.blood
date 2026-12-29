@@ -1,0 +1,13 @@
+namespace daymark
+
+test "in-note find matches case-insensitively without overlap and skips empty queries" {
+    let lines = ["River river RIVER", "aaaa", "No match here"]
+    assert find_all_matches(lines, "").is_empty()
+    let hits = find_all_matches(lines, "river")
+    assert hits.len() == 3
+    assert hits[0] == FindMatch { line: 0, start: 0, end: 5 }
+    assert hits[1] == FindMatch { line: 0, start: 6, end: 11 }
+    assert hits[2] == FindMatch { line: 0, start: 12, end: 17 }
+    let pairs = find_all_matches(lines, "aa")
+    assert pairs.len() == 2 && pairs[0].start == 0 && pairs[1].start == 2
+}

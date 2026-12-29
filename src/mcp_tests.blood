@@ -1,0 +1,115 @@
+namespace daymark
+
+priv fn rpc_response(mut session: mcp.Session) -> str fails { jsonrpc.Error } {
+    let frames = session.take_outbound()
+    assert frames.len() == 1
+    let response = jsonrpc.parse_response_bytes(frames[0].bytes.view_of())?
+    assert response.is_ok()
+    frames[0].bytes.to_str() ?? ""
+}
+
+priv fn ready_session(mut session: mcp.Session) -> str fails { jsonrpc.Error } {
+    assert session.feed(r#"{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-11-25","capabilities":{},"clientInfo":{"name":"test","version":"1"}}}"#) is .None
+    assert rpc_response(mut session)?.contains("2025-11-25")
+    assert session.feed(r#"{"jsonrpc":"2.0","method":"notifications/initialized"}"#) is .Some(.Initialized)
+    assert session.phase() is .Ready && !session.has_outbound()
+    assert session.feed(r#"{"jsonrpc":"2.0","id":2,"method":"tools/list","params":{}}"#) is .None
+    rpc_response(mut session)?
+}
+
+priv fn call_rpc(mut session: mcp.Session, mut db: WorkspaceStore, name: str, args: str) -> str needs { std.sys.Fs, std.sys.Clock } fails { jsonrpc.Error } {
+    let packet = "{\"jsonrpc\":\"2.0\",\"id\":3,\"method\":\"tools/call\",\"params\":{\"name\":\"daymark_$name\",\"arguments\":$args}}"
+    let .Some(.CallTool(call)) = session.feed(packet) else { assert false; return "" }
+    let result = handle_tool(mut db, Options { home: "workspace" }, call, DayDate { year: 2026, month: 12, day: 28 }, 1000)
+    let _ = session.reply_tool(call.id, move result)
+    rpc_response(mut session)?
+}
+
+test "MCP session reads, edits, searches, schedules and queues live commands" {
+    provide { std.sys.MemFs, std.sys.Clock.Fixed } {
+        let db = WorkspaceStore.open_memory()?
+        defer WorkspaceStore.close(move db)
+        let s = new_session(false)?
+        let list = ready_session(mut s)?
+        assert list.split("\"name\":\"daymark_").len() == 21 && list.contains("daymark_note_delete")
+        assert list.contains("daymark_note_outline") && list.contains("daymark_note_patch") && list.contains("daymark_note_rename")
+        assert list.contains("daymark_ui_control") && list.contains("daymark_themes_list") && list.contains("toggle_read_mode")
+        assert call_rpc(mut s, mut db, "workspace_info", "{}")?.contains("2026-12-28")
+        let create = r#"{"note_id":"daily/2026-12-28","kind":"daily","title":"Today","body":"- [ ] River @maya #trip","expected_rev":0}"#
+        let id = r#"{"note_id":"daily/2026-12-28"}"#
+        assert call_rpc(mut s, mut db, "note_write", create)?.contains("\"rev\":1")
+        assert call_rpc(mut s, mut db, "note_write", create)?.contains("Revision conflict")
+        assert call_rpc(mut s, mut db, "note_patch", r#"{"note_id":"daily/2026-12-28","line_index":0,"expect":"WRONG","replacement":"no"}"#)?.contains("\"isError\":true")
+        assert call_rpc(mut s, mut db, "note_patch", r#"{"note_id":"daily/2026-12-28","line_index":0,"expect":"River","replacement":"- [ ] Canal @maya #trip"}"#)?.contains("Canal")
+        assert call_rpc(mut s, mut db, "note_patch", r#"{"note_id":"daily/2026-12-28","line_index":0,"expect":"Canal","replacement":"- [ ] River @maya #trip"}"#)?.contains("\"rev\":3")
+        let _ = call_rpc(mut s, mut db, "note_write", r##"{"note_id":"notes/Old","kind":"note","title":"Old","body":"# Old\n## Sub\nLink [[Old]]","expected_rev":0}"##)?
+        assert call_rpc(mut s, mut db, "note_outline", r#"{"note_id":"notes/Old"}"#)?.contains("\"text\":\"Sub\"")
+        let _ = call_rpc(mut s, mut db, "note_write", r#"{"note_id":"notes/Ref","kind":"note","title":"Ref","body":"See [[Old#Sub|Here]]","expected_rev":0}"#)?
+        let ren = call_rpc(mut s, mut db, "note_rename", r#"{"note_id":"notes/Old","new_note_id":"projects/New","new_title":"New"}"#)?
+        assert ren.contains("\"links_updated\":2") && ren.contains("\"new_id\":\"projects/New\"")
+        assert call_rpc(mut s, mut db, "note_read", r#"{"note_id":"notes/Ref"}"#)?.contains("[[New#Sub|Here]]")
+        assert call_rpc(mut s, mut db, "revisions_list", r#"{"note_id":"projects/New"}"#)?.contains("\"rev\":1")
+        assert call_rpc(mut s, mut db, "notes_list", "{}")?.contains("Today")
+        assert call_rpc(mut s, mut db, "note_append", r#"{"note_id":"today","line":"- [ ] Ferry"}"#)?.contains("\"rev\":4")
+        assert call_rpc(mut s, mut db, "task_toggle", r#"{"note_id":"daily/2026-12-28","line_index":1}"#)?.contains("[x] Ferry")
+        assert call_rpc(mut s, mut db, "task_schedule", r#"{"note_id":"daily/2026-12-28","line_index":0,"start_min":600,"end_min":660}"#)?.contains("10:00-11:00")
+        assert call_rpc(mut s, mut db, "timeline_get", "{}")?.contains("\"lane_count\":1")
+        assert call_rpc(mut s, mut db, "note_read", id)?.contains("\"done_tasks\":1")
+        assert call_rpc(mut s, mut db, "search", r#"{"query":"River @maya"}"#)?.contains("Today")
+        assert call_rpc(mut s, mut db, "tasks_list", r#"{"status":"done"}"#)?.contains("Ferry")
+        assert call_rpc(mut s, mut db, "revisions_list", id)?.contains("\"rev\":6")
+        assert call_rpc(mut s, mut db, "revision_diff", r#"{"note_id":"daily/2026-12-28","from_rev":3,"to_rev":4}"#)?.contains("+- [ ] Ferry")
+        assert call_rpc(mut s, mut db, "theme_set", r#"{"slug":"nord"}"#)?.contains("nord")
+        assert call_rpc(mut s, mut db, "themes_list", "{}")?.contains("\"active\":\"nord\"")
+        assert call_rpc(mut s, mut db, "ui_state", "{}")?.contains("offline")
+        assert call_rpc(mut s, mut db, "ui_control", r#"{"cmd":"open_themes","wait_ms":0}"#)?.contains("queued")
+        assert call_rpc(mut s, mut db, "note_delete", r#"{"note_id":"daily/2026-12-28","expected_rev":5}"#)?.contains("Revision conflict")
+        let deleted = call_rpc(mut s, mut db, "note_delete", r#"{"note_id":"daily/2026-12-28","expected_rev":6}"#)?
+        assert deleted.contains("\"deleted\":true") && deleted.contains("\"rev\":6")
+        assert db.get_note("daily/2026-12-28")?.is_none()
+        assert db.poll_pending_commands()?.len() == 2
+        assert call_rpc(mut s, mut db, "task_toggle", "{}")?.contains("\"isError\":true")
+    }
+}
+
+test "read-only MCP session omits mutations and rejects attempts before dispatch" {
+    let s = new_session(true)?
+    let list = ready_session(mut s)?
+    assert list.split("\"name\":\"daymark_").len() == 12 && !list.contains("daymark_note_delete")
+    assert list.contains("daymark_note_outline") && !list.contains("daymark_note_patch") && !list.contains("daymark_note_rename")
+    assert list.contains("daymark_tasks_list") && !list.contains("daymark_note_append") && !list.contains("daymark_ui_control")
+    assert s.feed(r#"{"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"daymark_note_append","arguments":{"note_id":"today","line":"no"}}}"#) is .None
+    let frames = s.take_outbound()
+    assert frames.len() == 1
+    let response = jsonrpc.parse_response_bytes(frames[0].bytes.view_of())?
+    assert response.error().is_some()
+}
+
+test "screenshot control refuses unsafe names, symlinks and overwrites at enqueue and execution" {
+    provide { std.sys.SystemFs, std.sys.SystemEnv, std.sys.Clock.Fixed } {
+        let tmp = std.r#test.TempDir.with_prefix("daymark-screenshots")?
+        defer std.r#test.TempDir.close_quiet(move tmp)
+        let home = tmp.path()
+        let db = WorkspaceStore.open_memory()?
+        defer WorkspaceStore.close(move db)
+        for name in ["", "../x.png", "/tmp/x.png", "a/b.png", "a\\b.png", ".x.png", ".png", "a\0.png", "a\n.png", "daymark.sqlite"] {
+            let raw = std.json.encode<Control>(Control { path: name.clone() })
+            assert (try parse_control("screenshot", raw)) is .Err(.Usage)
+            assert queue_control(mut db, home, "screenshot", raw, 0)?.contains("\"error\"")
+        }
+        let raw = r#"{"path":"shot.png"}"#
+        let dir = "$home/screenshots"
+        std.sys.Fs.symlink(home, dir)?
+        assert (try screenshot_target(home, raw)) is .Err(.Usage)
+        std.sys.Fs.remove(dir)?
+        assert queue_control(mut db, home, "screenshot", raw, 0)?.contains("\"queued\"")
+        let target = "$dir/shot.png"
+        std.sys.Fs.symlink("$home/missing", target)?
+        assert (try screenshot_target(home, raw)) is .Err(.Usage)
+        std.sys.Fs.remove(target)?
+        std.sys.write_text(target, "existing")?
+        assert (try screenshot_target(home, raw)) is .Err(.Usage)
+        assert queue_control(mut db, home, "screenshot", raw, 0)?.contains("\"error\"")
+        assert std.sys.Fs.read_text(target)? == "existing" && db.poll_pending_commands()?.len() == 1
+    }
+}

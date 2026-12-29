@@ -1,0 +1,104 @@
+namespace daymark
+
+priv fn picker(st: AppState, mut v: ui.View<Msg>, p: DaymarkPalette) {
+    let field = v.style(ui.Style {
+        bg: .Some(p.bg), color: .Some(p.text), caret_ink: .Some(p.accent), radius: 8.0,
+        border: .Some(p.accent), border_w: 1.0, font: ui.Font.sized(16.0, ui.FACE_REGULAR)
+    })
+    v.field("query", "Search notes", st.palette_query, ui.FieldSpec { style: field, h: .Fixed(44.0) }) { move text => .Query(move text) }
+    for key in [ui.KeyIn.Up, .Down, .Enter] { v.on_key(key, ui.Mods {}, .Edit(key, false)) }
+    v.on_key(.Escape, ui.Mods {}, .Dismiss)
+    v.scroll("results", ui.Box { h: .Fill, gap: 5.0 }) { mut v =>
+        if st.palette_results.is_empty() {
+            v.text("empty", "No matching notes", label_style(mut v, p.text_muted, 14.0, ui.FACE_REGULAR))
+        }
+        for i in 0..st.palette_results.len() {
+            let result = st.palette_results[i]
+            let bg = if st.palette_selected == i { p.accent_soft } else { p.surface }
+            v.row_ix(i, ui.Box {
+                h: .Fixed(56.0), pad: ui.Insets.xy(10.0, 0.0), gap: 14.0, align: .Center,
+                style: v.style(ui.Style { bg: .Some(bg), hover_bg: .Some(p.surface_alt), radius: 8.0 })
+            }) { mut v =>
+                v.on_click(.Choose(i))
+                v.col("text", ui.Box { gap: 4.0 }) { mut v =>
+                    v.text_box("title", result.title, .Fill, .Fixed(18.0), label_style(mut v, p.heading, 14.0, ui.FACE_SEMIBOLD))
+                    v.text_box("preview", result.preview, .Fill, .Fixed(16.0), label_style(mut v, p.text_muted, 12.0, ui.FACE_REGULAR))
+                }
+                chip(mut v, "kind", result.kind, p.surface_alt, p.text_muted)
+            }
+        }
+    }
+    v.text("help", "↑ ↓  Navigate       ↩  Open       esc  Close", label_style(mut v, p.text_muted, 12.0, ui.FACE_MEDIUM))
+}
+
+priv fn history(st: AppState, mut v: ui.View<Msg>, p: DaymarkPalette) {
+    v.row("columns", ui.Box { h: .Fill, gap: 18.0 }) { mut v =>
+        v.scroll("versions", ui.Box { w: .Fixed(128.0), h: .Fill, gap: 6.0 }) { mut v =>
+            for i in 0..st.revisions.len() {
+                let r = st.revisions[i]
+                chip(mut v, "r$i", "Revision ${r.rev}", if i == st.selected_rev_idx { p.accent_soft } else { p.surface_alt }, p.text)
+                v.on_click(.Revision(i))
+            }
+        }
+        v.scroll("patch", ui.Box.fill()) { mut v =>
+            let label = if st.revisions.is_empty() { "No saved revisions" }
+                else if st.can_restore { "Selected revision compared with the current note" }
+                else if st.revisions.len() == 1 { "Initial revision" } else { "Changes in the current revision" }
+            v.text("label", label, label_style(mut v, p.text_muted, 14.0, ui.FACE_REGULAR))
+            draw_patch(mut v, p, st.rev_diff_text)
+        }
+    }
+    if st.editor_mode == .Edit && st.can_restore { action(mut v, p, "restore", "Restore revision", .Restore) }
+}
+
+priv fn rename_field(st: AppState, mut v: ui.View<Msg>, p: DaymarkPalette) {
+    let style = v.style(ui.Style {
+        bg: .Some(p.bg), color: .Some(p.text), caret_ink: .Some(p.accent), radius: 8.0,
+        border: .Some(p.accent), border_w: 1.0, font: ui.Font.sized(16.0, ui.FACE_REGULAR)
+    })
+    v.field("query", "New note path (e.g. notes/Map)", st.rename_text, ui.FieldSpec { style, h: .Fixed(44.0) }) { move text => .RenameText(move text) }
+    v.on_key(.Enter, ui.Mods {}, .SubmitRename)
+    v.on_key(.Escape, ui.Mods {}, .Dismiss)
+    v.text("help", "↩  Rename and rewrite [[wikilinks]]        esc  Cancel", label_style(mut v, p.text_muted, 12.0, ui.FACE_MEDIUM))
+}
+
+priv fn draw_overlay(st: AppState, mut v: ui.View<Msg>, p: DaymarkPalette) {
+    let scrim = v.style(ui.Style { overlay: true, bg: .Some(ui.Color.from_rgb(0x070e15u32, 0.62)) })
+    let width = std.num.min(v.vp().w - 52.0, if st.overlay is .Search | .Capture | .Rename { 620.0 } else { 880.0 })
+    let height = std.num.min(v.vp().h - 52.0, if st.overlay is .Capture | .Rename { 168.0 } else if st.overlay == .Search { std.num.min(660.0, 190.0 + 61.0 * std.num.min(8u64, st.search_docs.len()).to_f32()) } else { 560.0 })
+    let title = match st.overlay {
+        .Search => "Search notes"
+        .Capture => "Quick Capture"
+        .Rename => "Rename note"
+        .Themes => "Themes"
+        _ => "Revision history"
+    }
+    v.col("overlay", ui.Box { h: .Fill, align: .Center, justify: .Center, style: scrim }) { mut v =>
+        v.key(.Escape, ui.Mods {}, .Dismiss)
+        let panel = v.style(ui.Style { radius: 16.0, bg: .Some(p.surface), border_w: 1.0, border: .Some(p.border), clip_children: true })
+        v.col("panel", ui.Box { w: .Fixed(width), h: .Fixed(height), pad: ui.Insets.all(20.0), gap: 14.0, style: panel }) { mut v =>
+            v.row("heading", ui.Box { align: .Center }) { mut v =>
+                v.text("title", title, label_style(mut v, p.heading, 20.0, ui.FACE_SEMIBOLD))
+                v.space()
+                action(mut v, p, "close", "Close", .Dismiss)
+            }
+            match st.overlay {
+                .Search => picker(st, mut v, p)
+                .Revisions => history(st, mut v, p)
+                .Themes => theme_picker(st, mut v, p)
+                .Capture => capture_field(st, mut v, p)
+                .Rename => rename_field(st, mut v, p)
+                .Closed => {}
+            }
+        }
+    }
+}
+
+priv fn draw_patch(mut v: ui.View<Msg>, p: DaymarkPalette, patch: str) {
+    let lines = patch.split("\n")
+    for i in 0..lines.len() {
+        let line = lines[i]
+        let ink = if line.starts_with("+") { p.success } else if line.starts_with("-") { p.danger } else { p.text_muted }
+        v.text_box("d$i", line, .Fill, .Hug, label_style(mut v, ink, 12.0, ui.FACE_MONO))
+    }
+}

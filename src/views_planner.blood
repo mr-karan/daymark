@@ -1,0 +1,222 @@
+namespace daymark
+
+priv fn planner_row(mut v: ui.View<Msg>, p: DaymarkPalette, t: PlannerTask, source: str, review: bool, today: str) {
+    let done = t.status == "done"
+    v.row_ix(t.line_index, ui.Box {
+        h: .Fixed(52.0), pad: ui.Insets.xy(14.0, 0.0), gap: 12.0, align: .Center,
+        style: v.style(ui.Style { bg: .Some(p.surface), radius: 9.0, hover_bg: .Some(p.surface_alt) })
+    }) { mut v =>
+        symbol(mut v, if done { "checkmark.circle.fill" } else { "circle" }, if done { p.success } else { p.task_open })
+        v.on_click(.Task(t.note_id.clone(), t.line_index, .Toggle))
+        v.text_box("title", t.title, .Fill, .Fixed(22.0), label_style(mut v, if done { p.task_done } else { p.text }, 15.0, ui.FACE_MEDIUM))
+        v.on_click(.Open(t.note_id.clone()))
+        if t.overdue { chip(mut v, "late", "Overdue", p.surface_alt, p.danger) }
+        if t.status == "scheduled" { chip(mut v, "scheduled", "Scheduled", p.surface_alt, p.text_muted) }
+        if !t.time.is_empty() { chip(mut v, "time", t.time, p.time_block_bg, p.time_block) }
+        if review {
+            if t.note_id != today { action(mut v, p, "forward", "Move to Today", .Task(t.note_id.clone(), t.line_index, .Forward)) }
+        } else {
+            chip(mut v, "source", source, p.surface_alt, p.wikilink)
+            v.on_click(.Open(t.note_id.clone()))
+        }
+    }
+}
+
+priv fn task_hub(st: AppState, mut v: ui.View<Msg>, p: DaymarkPalette) {
+    v.row("filters", ui.Box { gap: 8.0, align: .Center }) { mut v =>
+        for f in [TaskFilter.All, .Open, .Overdue, .Done] {
+            let selected = st.task_filter == f
+            let name = match f { .All => "All", .Open => "Open", .Overdue => "Overdue", .Done => "Done" }
+            let count = 0u64
+            for plan in st.plans {
+                for t in plan.tasks { if accepts_task(t, f) { count += 1 } }
+            }
+            chip(mut v, name, "$name   $count", if selected { p.accent_soft } else { p.surface_alt }, if selected { p.accent } else { p.text_muted })
+            v.on_click(.Filter(f))
+        }
+    }
+    v.scroll("tasks", ui.Box { h: .Fill, gap: 6.0 }) { mut v =>
+        let empty = true
+        for i in 0..st.plans.len() {
+            v.col_ix(i, ui.Box { gap: 6.0 }) { mut v =>
+                for t in st.plans[i].tasks {
+                    if !accepts_task(t, st.task_filter) { continue }
+                    empty = false
+                    planner_row(mut v, p, t, st.notes[i].title, false, "")
+                }
+            }
+        }
+        if empty { v.text("empty", "No matching tasks", label_style(mut v, p.text_muted, 15.0, ui.FACE_REGULAR)) }
+    }
+}
+
+priv fn review_week(st: AppState, mut v: ui.View<Msg>, p: DaymarkPalette) {
+    let start = add_days(st.selected_date, -monday_offset(std.time.days_from_civil(civil(st.selected_date))))
+    let first = note_id(start)
+    let last = note_id(add_days(start, 6))
+    let today = note_id(st.today)
+    let total = 0u64
+    let done = 0u64
+    for i in 0..st.plans.len() {
+        let id = st.notes[i].id
+        if id < first || id > last { continue }
+        for task in st.plans[i].tasks {
+            if task.status == "scheduled" { continue }
+            total += 1
+            if task.status == "done" { done += 1 }
+        }
+    }
+    let percent = done * 100 / std.num.max(1u64, total)
+    v.row("summary", ui.Box { gap: 12.0, align: .Center }) { mut v =>
+        chip(mut v, "week", "Week ${iso_week(start).week}", p.accent_soft, p.accent)
+        v.text("stats", "$done of $total tasks complete", label_style(mut v, p.text_muted, 14.0, ui.FACE_MEDIUM))
+        v.space()
+        v.text("percent", "$percent%", label_style(mut v, p.accent, 16.0, ui.FACE_SEMIBOLD))
+    }
+    v.row("track", ui.Box { h: .Fixed(7.0), style: v.style(ui.Style { bg: .Some(p.surface_alt), radius: 4.0 }) }) { mut v =>
+        let width = v.vp().w - if st.sidebar_open && v.vp().w >= 1060.0 { 284.0 } else { 64.0 }
+        v.rect("progress", ui.Box { w: .Fixed(width * percent.to_f32() / 100.0), h: .Fill, style: v.style(ui.Style { bg: .Some(p.accent), radius: 4.0 }) })
+    }
+    v.scroll("week", ui.Box { h: .Fill, gap: 8.0 }) { mut v =>
+        for day in 0..7 {
+            let date = add_days(start, day.to_i64())
+            let id = note_id(date)
+            v.col_ix(day, ui.Box { gap: 5.0 }) { mut v =>
+                v.row("day", ui.Box { h: .Fixed(32.0), align: .Center, gap: 10.0 }) { mut v =>
+                    v.text("name", "${weekday_name(date)}, ${month_name(date.month)} ${date.day}", label_style(mut v, p.heading, 15.0, ui.FACE_SEMIBOLD))
+                    if date == st.today { chip(mut v, "today", "Today", p.accent_soft, p.accent) }
+                    v.space()
+                    let count = st.day_glyphs.get_cloned(id) ?? (0u64, 0u64)
+                    v.text("done", "${count.1} done", label_style(mut v, p.text_subtle, 12.0, ui.FACE_MEDIUM))
+                }
+                v.on_click(.Day(date))
+                for i in 0..st.plans.len() {
+                    if st.notes[i].id != id { continue }
+                    for t in st.plans[i].tasks {
+                        if t.status == "open" { planner_row(mut v, p, t, "", true, today) }
+                    }
+                }
+            }
+        }
+    }
+}
+
+priv fn people(st: AppState, mut v: ui.View<Msg>, p: DaymarkPalette) {
+    let counts = Map.new<str, u64>()
+    for plan in st.plans {
+        for r in plan.refs {
+            for name in r.names {
+                let n = counts.get_cloned(name) ?? 0u64
+                counts.insert(name.clone(), n + 1)
+            }
+        }
+    }
+    v.row("browser", ui.Box { h: .Fill, gap: 22.0 }) { mut v =>
+        v.scroll("names", ui.Box { w: .Fixed(204.0), h: .Fill, gap: 6.0 }) { mut v =>
+            action(mut v, p, "reset", "All references", .Person(""))
+            for name in counts.keys_view() {
+                let color = if name.starts_with("@") { p.mention } else { p.tag }
+                let n = counts.get_cloned(name) ?? 0u64
+                chip(mut v, name, "$name   $n", if st.person == name { p.accent_soft } else { p.surface }, color)
+                v.on_click(.Person(name.clone()))
+            }
+        }
+        v.scroll("results", ui.Box { h: .Fill, gap: 8.0 }) { mut v =>
+            for i in 0..st.plans.len() {
+                for r in st.plans[i].refs {
+                    let show = st.person.is_empty()
+                    for name in r.names { if name == st.person { show = true } }
+                    if !show { continue }
+                    v.col("r$i-${r.line_index}", ui.Box {
+                        pad: ui.Insets.all(14.0), gap: 6.0,
+                        style: v.style(ui.Style { bg: .Some(p.surface), hover_bg: .Some(p.surface_alt), radius: 10.0 })
+                    }) { mut v =>
+                        v.text("source", st.notes[i].title, label_style(mut v, p.wikilink, 12.0, ui.FACE_MEDIUM))
+                        v.text_box("line", r.text, .Fill, .Hug, label_style(mut v, p.text, 15.0, ui.FACE_REGULAR))
+                    }
+                    v.on_click(.Open(st.notes[i].id.clone()))
+                }
+            }
+        }
+    }
+}
+
+priv fn board(st: AppState, mut v: ui.View<Msg>, p: DaymarkPalette) {
+    let project: Option<u64> = .None
+    for i in 0..st.notes.len() {
+        if st.notes[i].kind != "project" { continue }
+        if project.is_none() || st.notes[i].id == st.active_note_id { project = .Some(i) }
+    }
+    let .Some(index) = project else {
+        v.text("empty", "Open a project with Planning, Active, Waiting and Done sections.", label_style(mut v, p.text_muted, 15.0, ui.FACE_MEDIUM))
+        return
+    }
+    let n = st.notes[index]
+    let tasks = st.plans[index].tasks
+    chip(mut v, "project", "${n.title}   ↗", p.accent_soft, p.accent)
+    v.on_click(.Open(n.id.clone()))
+    v.row("board", ui.Box { h: .Fill, gap: 14.0 }) { mut v =>
+        let inks = [p.wikilink, p.accent, p.mention, p.success]
+        for i in 0..4 {
+            v.col_ix(i, ui.Box {
+                h: .Fill, gap: 12.0, pad: ui.Insets.all(12.0),
+                style: v.style(ui.Style { bg: .Some(p.sidebar_bg), radius: 14.0 })
+            }) { mut v =>
+                v.row("header", ui.Box { h: .Fixed(32.0), gap: 8.0, align: .Center }) { mut v =>
+                    v.rect("dot", ui.Box { w: .Fixed(8.0), h: .Fixed(8.0), style: v.style(ui.Style { bg: .Some(inks[i]), radius: 4.0 }) })
+                    v.text("section", COLUMNS[i], label_style(mut v, p.heading, 15.0, ui.FACE_SEMIBOLD))
+                    v.space()
+                    let count = 0u64
+                    for t in tasks { if t.column == .Some(i) { count += 1 } }
+                    v.text("count", "$count", label_style(mut v, p.text_muted, 13.0, ui.FACE_MEDIUM))
+                }
+                v.scroll("cards", ui.Box { h: .Fill, gap: 10.0 }) { mut v =>
+                    for t in tasks {
+                        if t.column != .Some(i) { continue }
+                        v.col_ix(t.line_index, ui.Box {
+                            gap: 16.0, pad: ui.Insets.all(14.0),
+                            style: v.style(ui.Style { bg: .Some(p.surface), border: .Some(p.border), border_w: 1.0, radius: 10.0 })
+                        }) { mut v =>
+                            v.text_box("title", t.title, .Fill, .Hug, label_style(mut v, p.text, 15.0, ui.FACE_MEDIUM))
+                            v.on_click(.Open(n.id.clone()))
+                            v.row("move", ui.Box { align: .Center, gap: 6.0 }) { mut v =>
+                                symbol(mut v, if t.status == "done" { "checkmark.circle.fill" } else { "circle" }, inks[i])
+                                v.on_click(.Task(n.id.clone(), t.line_index, .Toggle))
+                                v.space()
+                                if i > 0 { action(mut v, p, "left", "←", .Task(n.id.clone(), t.line_index, .Move(i - 1))) }
+                                if i < 3 { action(mut v, p, "right", "→", .Task(n.id.clone(), t.line_index, .Move(i + 1))) }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+priv fn draw_planner(st: AppState, mut v: ui.View<Msg>, p: DaymarkPalette) {
+    let title = match st.main_view {
+        .Tasks => "Open Tasks"
+        .Review => "Weekly Review"
+        .People => "People & Tags"
+        .Board => "Project Board"
+        .Editor => return
+    }
+    v.col("planner", ui.Box { h: .Fill, gap: 18.0, pad: ui.Insets.all(32.0) }) { mut v =>
+        v.row("heading", ui.Box { h: .Fixed(44.0), gap: 12.0, align: .Center }) { mut v =>
+            symbol(mut v, "sidebar.left", p.text_muted)
+            v.on_click(.Sidebar)
+            v.text("title", title, label_style(mut v, p.heading, 29.0, ui.FACE_SEMIBOLD))
+            v.space()
+            action(mut v, p, "capture", "+  Quick Capture", .Capture)
+        }
+        if !st.status_msg.is_empty() { v.text("status", st.status_msg, label_style(mut v, p.text_muted, 14.0, ui.FACE_MEDIUM)) }
+        match st.main_view {
+            .Tasks => task_hub(st, mut v, p)
+            .Review => review_week(st, mut v, p)
+            .People => people(st, mut v, p)
+            .Board => board(st, mut v, p)
+            .Editor => {}
+        }
+    }
+}

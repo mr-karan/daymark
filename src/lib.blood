@@ -1,0 +1,193 @@
+namespace daymark
+
+pub const VERSION: str = "0.1.0"
+
+pub fn version_line() -> str { "daymark ${VERSION}" }
+
+priv fn print_line(line: str) needs { std.sys.Stdio } {
+    let buf = std.bytes.of_str("$line\n")
+    if (try std.sys.Stdio.write_out(buf.view_of())) is .Err(e) { std.sys.Stdio.eprintln(e.kind.message()) }
+}
+
+priv enum Command {
+    Studio
+    Mcp
+    Setup
+    Ctl
+    Version
+    Bench(u64)
+    Export(str)
+    Import(str)
+    Backup(str)
+}
+
+priv struct Options {
+    command: Command = .Studio
+    home: str = ""
+    theme: str = ""
+    main_view: MainView = .Editor
+    read_mode: bool = false
+    read_only: bool = false
+    live_override: Option<bool> = .None
+    find_init: str = ""
+    note_init: str = ""
+    stats: bool = false
+    control: Vec<str> = []
+    overlay: Overlay = .Closed
+    png: str = ""
+    headless: bool = false
+    frames: u64 = 0
+}
+
+priv fn parse_options(args: [str]) -> Option<Options> {
+    let opts = Options {}
+    let i = 0u64
+    while i < args.len {
+        let flag = args[i]
+        i += 1
+        if flag.starts_with("-psn_") { continue }
+        if flag == "-NSDocumentRevisionsDebugMode" {
+            if i < args.len && (args[i] == "YES" || args[i] == "NO") { i += 1 }
+            continue
+        }
+        if flag == "--home" {
+            if i == args.len || args[i].is_empty() || args[i].starts_with("--") { return .None }
+            opts.home = args[i].clone()
+            i += 1
+            continue
+        }
+        if opts.command is .Ctl { opts.control.push(flag.clone()); continue }
+        if flag == "ctl" { opts.command = .Ctl; continue }
+        if flag == "mcp" { opts.command = .Mcp; continue }
+        if flag == "setup" && opts.command is .Mcp { opts.command = .Setup; continue }
+        if flag == "--read" { opts.read_mode = true; continue }
+        if flag == "--live" { opts.live_override = .Some(true); continue }
+        if flag == "--source" { opts.live_override = .Some(false); continue }
+        if flag == "--read-only" { opts.read_only = true; continue }
+        let overlay: Overlay = match flag {
+            "--themes" => .Themes
+            "--capture" => .Capture
+            "--palette" => .Search
+            "--revisions" => .Revisions
+            _ => .Closed
+        }
+        if overlay != .Closed {
+            if opts.overlay != .Closed { return .None }
+            opts.overlay = overlay
+            continue
+        }
+        if flag == "--version" { opts.command = .Version; continue }
+        if flag == "--bench" {
+            let n = 7u64
+            if i < args.len && !args[i].starts_with("--") {
+                n = std.num.parse_u64(args[i]) ?? 0
+                i += 1
+            }
+            if n == 0 { return .None }
+            opts.command = .Bench(n)
+            continue
+        }
+        if i == args.len || args[i].is_empty() || args[i].starts_with("--") { return .None }
+        let value = args[i]
+        i += 1
+        if flag == "--view" {
+            let .Some(target) = parse_view(value) else { return .None }
+            opts.main_view = target
+        }
+        else if flag == "--theme" { opts.theme = value.clone() }
+        else if flag == "--find" { opts.find_init = value.clone() }
+        else if flag == "--note" { opts.note_init = value.clone() }
+        else if flag == "--frames" {
+            opts.frames = std.num.parse_u64(value) ?? 0
+            if opts.frames == 0 { return .None }
+        } else if flag == "--headless-render" { opts.headless = true; opts.png = value.clone() }
+        else if flag == "--export-md" { opts.command = .Export(value.clone()) }
+        else if flag == "--import-md" { opts.command = .Import(value.clone()) }
+        else if flag == "--backup" { opts.command = .Backup(value.clone()) }
+        else { return .None }
+    }
+    if opts.read_mode && !(opts.command is .Studio) { return .None }
+    if opts.read_only && !(opts.command is .Mcp | .Setup) { return .None }
+    .Some(opts)
+}
+
+priv fn local_zone() -> time.TimeZone needs { std.sys.Fs } {
+    if (try std.sys.Fs.read("/etc/localtime")) is .Ok(bytes) {
+        if (try time.TimeZone.parse(bytes.view_of())) is .Ok(tz) { return tz }
+    }
+    time.TimeZone.utc()
+}
+
+priv fn local_ms(zone: time.TimeZone, now: i64) -> i64 {
+    now + zone.offset_at(now / 1000).offset_secs.to_i64() * 1000
+}
+
+priv fn workspace(opts: Options) -> u8 needs { std.sys.Clock, std.sys.Fs, std.sys.Stdio, ui.WindowHost } fails { bsqlite.Error } {
+    let home = opts.home
+    if opts.read_only {
+        let exists = std.sys.Fs.exists("$home/daymark.sqlite") catch { _ => fail bsqlite.Error.Io }
+        if !exists {
+            let empty = WorkspaceStore.open_memory()?
+            defer WorkspaceStore.close(move empty)
+            return serve_mcp(mut empty, opts)
+        }
+        let db = WorkspaceStore { db: bsqlite.Database.open("$home/daymark.sqlite")?, path: "$home/daymark.sqlite" }
+        defer WorkspaceStore.close(move db)
+        return serve_mcp(mut db, opts)
+    }
+    try { std.sys.Fs.make_dir_all(home)? } catch { _ => fail bsqlite.Error.Io }
+    let db = WorkspaceStore.open("$home/daymark.sqlite")?
+    defer WorkspaceStore.close(move db)
+    let zone = local_zone()
+    let now = std.time.wall_ns() / 1000000
+    let today = from_epoch_ms(local_ms(zone, now))
+    if opts.command is .Studio | .Mcp {
+        db.seed_demo_workspace(format_iso(today), format_iso(add_days(today, -1)), format_iso(add_days(today, 1)), now)?
+    }
+    match opts.command {
+        .Export(path) => {
+            let count = db.export_markdown_dir(path)?
+            print_line("Exported $count notes to $path")
+        }
+        .Import(path) => {
+            let count = db.import_markdown_dir(path, now)?
+            print_line("Imported $count notes from $path")
+        }
+        .Backup(path) => { db.backup_copy(path)?; print_line("Backed up to $path") }
+        .Mcp => return serve_mcp(mut db, opts)
+        .Ctl => {
+            let result = ctl(mut db, home, opts.control.view_of())?
+            print_line(result)
+            if result.contains("\"status\":\"error\"") { return 1u8 }
+        }
+        .Studio => return studio(mut db, opts, today, zone)?
+        _ => fail bsqlite.Error.Usage
+    }
+    0u8
+}
+
+priv fn default_home(home: str, xdg: str) -> str {
+    if std.os.target_os() == 0u8 && !xdg.is_empty() { return "$xdg/daymark" }
+    if home.is_empty() { return "" }
+    if std.os.target_os() == 1u8 { "$home/Library/Application Support/Daymark" }
+    else { "$home/.local/share/daymark" }
+}
+
+pub fn run_main() -> u8 needs { std.sys.Stdio, std.sys.Env, std.sys.Clock, std.sys.Fs, ui.WindowHost } {
+    let args = std.os.args()
+    let .Some(opts) = parse_options(args.view_of()) else {
+        std.sys.Stdio.eprintln("Usage: daymark [--version | --bench [runs]] [--home dir] [--theme slug] [--read] [--view editor|tasks|review|people|board] [--palette | --revisions | --themes | --capture] [mcp [setup] [--read-only] | ctl state|open|view|theme|capture|screenshot|send ...] [--headless-render png] [--frames n] [--export-md dir | --import-md dir | --backup file]")
+        return 2u8
+    }
+    if opts.command is .Version { print_line(version_line()); return 0u8 }
+    if opts.command is .Bench(runs) { return run_bench(runs) }
+    opts.stats = (std.sys.Env.var("DAYMARK_STATS") ?? "") == "1"
+    if opts.home.is_empty() {
+        opts.home = default_home(std.sys.Env.var("HOME") ?? "", std.sys.Env.var("XDG_DATA_HOME") ?? "")
+        if opts.home.is_empty() { std.sys.Stdio.eprintln("Set HOME or pass --home"); return 2u8 }
+    }
+    if opts.command is .Setup { print_line(mcp_config(opts)); return 0u8 }
+    try { workspace(opts)? } catch {
+        e => { if !(opts.command is .Mcp) { std.sys.Stdio.eprintln("Daymark workspace error: $e") }; 1u8 }
+    }
+}

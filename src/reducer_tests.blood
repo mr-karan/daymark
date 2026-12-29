@@ -1,0 +1,116 @@
+namespace daymark
+
+priv fn sample_state() -> AppState {
+    AppState.new(DayDate { year: 2026, month: 12, day: 31 }, "- [ ] 08:00-09:00 Morning\n")
+}
+
+test "navigation crosses years and calendar browsing keeps the active day" {
+    let st = sample_state()
+    assert reduce(mut st, .Offset(1)) is .OpenNote(id) && id == "daily/2027-01-01"
+    assert st.month_grid.year == 2027 && st.month_grid.month == 1
+    let _ = reduce(mut st, .Month(false))
+    assert st.cal_month == 12 && st.cal_year == 2026 && st.selected_date.day == 1
+    let _ = reduce(mut st, .Month(true))
+    assert st.month_grid.month == 1
+    assert reduce(mut st, .Day(st.today)) is .OpenNote(back) && back == "daily/2026-12-31"
+}
+
+test "task toggle syncs the rail and undo restores the line" {
+    let st = sample_state()
+    let _ = reduce(mut st, .Toggle(0))
+    assert st.editor.lines[0] == "- [x] 08:00-09:00 Morning"
+    assert st.summary.done_tasks == 1 && st.placed_blocks[0].block.status == .Done
+    let _ = reduce(mut st, .Edit(.Char { ch: 122 }, false))
+    assert st.summary.open_tasks == 1 && st.placed_blocks[0].block.status == .Open
+}
+
+test "drag preview commits create move and resize to Markdown" {
+    let st = sample_state()
+    let _ = reduce(mut st, .Drag(.Creating { anchor_min: 600, cur_min: 660 }))
+    assert st.summary.time_blocks.len() == 1
+    let _ = reduce(mut st, .Drop)
+    assert st.editor.lines[1] == "- [ ] 10:00-11:00 New block"
+    let _ = reduce(mut st, .Drag(.Moving { line_index: 1, grab_offset_min: 0, duration_min: 60, cur_start_min: 510 }))
+    let _ = reduce(mut st, .Drop)
+    assert st.editor.lines[1] == "- [ ] 08:30-09:30 New block"
+    assert st.placed_blocks[0].lane_count == 2
+    let _ = reduce(mut st, .Drag(.ResizingEnd { line_index: 1, start_min: 510, cur_end_min: 585 }))
+    let _ = reduce(mut st, .Drop)
+    assert st.editor.lines[1] == "- [ ] 08:30-09:45 New block"
+    assert st.timeline_drag == .Idle
+}
+
+test "Command K filters notes and returns the highlighted id" {
+    let st = sample_state()
+    st.search_docs = [
+        SearchDoc { id: "a", title: "River Guide", kind: "project", body: "" },
+        SearchDoc { id: "b", title: "Notes", kind: "note", body: "River Guide" }
+    ]
+    let _ = reduce(mut st, .Palette)
+    let _ = reduce(mut st, .Query("rvg"))
+    assert st.overlay == .Search && st.palette_results[0].id == "a"
+    let _ = reduce(mut st, .Edit(.Down, false))
+    assert reduce(mut st, .Edit(.Enter, false)) is .OpenNote(id) && id == "b"
+    assert st.overlay != .Search
+}
+
+test "theme and unchanged revisions leave parsed data warm" {
+    let st = sample_state()
+    let _ = reduce(mut st, .Theme)
+    assert st.themes[st.theme_idx].slug == "daymark-light"
+    let start = std.perf.heap_allocs()
+    sync_derived(mut st)
+    assert std.perf.heap_allocs() == start
+    assert st.parsed_rev == st.editor.rev && st.placed_blocks.len() == 1
+}
+
+test "copy is clean, cut syncs tasks and paste normalizes clipboard lines" {
+    let st = sample_state()
+    assert reduce(mut st, .Cut) is .None
+    let text = st.editor.to_text()
+    st.editor.select_all()
+    assert reduce(mut st, .Copy) is .CopyClipboard(copy) && copy == text
+    assert !st.dirty_since_save && st.editor.has_selection()
+    assert reduce(mut st, .Cut) is .CopyClipboard(cut) && cut == text
+    assert st.dirty_since_save && st.summary.open_tasks == 0 && st.editor.to_text().is_empty()
+    assert reduce(mut st, .Paste) is .PasteClipboard
+    let _ = reduce(mut st, .Input("- [x] Paste\r\nnext\rlast"))
+    assert st.editor.to_text() == "- [x] Paste\nnext\nlast" && st.summary.done_tasks == 1
+    let _ = reduce(mut st, .Edit(.Char { ch: 122 }, false))
+    assert st.editor.to_text().is_empty()
+}
+
+test "read mode preserves selection and rejects editing, clipboard and timeline messages" {
+    let st = sample_state()
+    st.editor.select_all()
+    let before = st.editor.to_text()
+    let cursor = st.editor.cursor
+    assert reduce(mut st, .SetEditorMode(.Read)) is .None
+    let edits: Vec<Msg> = [
+        .Input("replace"), .Edit(.Backspace, false), .Copy, .Cut, .Paste,
+        .Cursor(Pos { line: 0, col: 2 }, false), .Toggle(0),
+        .FinishDrag(.Creating { anchor_min: 600, cur_min: 660 }), .Drop
+    ]
+    for msg in move edits {
+        assert reduce(mut st, move msg) is .None
+        assert st.editor.to_text() == before && st.editor.cursor == cursor && st.editor.has_selection()
+        assert !st.dirty_since_save && !st.editor.dirty && st.summary.open_tasks == 1
+    }
+    let _ = reduce(mut st, .SetEditorMode(.Edit))
+    let _ = reduce(mut st, .Input("updated"))
+    assert st.editor.to_text() == "updated"
+    assert reduce(mut st, .SetEditorMode(.Read)) is .SaveActive
+    assert reduce(mut st, .SetEditorMode(.Read)) is .None
+}
+
+test "read mode allows search and browsing references and ignores toggles outside notes" {
+    let st = sample_state()
+    st.search_docs = [SearchDoc { id: "guide", title: "Guide", body: "", kind: "note" }]
+    let _ = reduce(mut st, .ToggleReadMode)
+    let _ = reduce(mut st, .Query("guide"))
+    assert reduce(mut st, .Edit(.Enter, false)) is .OpenNote(id) && id == "guide"
+    let _ = reduce(mut st, .BrowseRef("@maya"))
+    assert st.main_view == .People && st.person == "@maya" && st.overlay == .Closed
+    let _ = reduce(mut st, .ToggleReadMode)
+    assert st.editor_mode == .Read
+}

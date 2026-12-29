@@ -1,0 +1,207 @@
+namespace daymark
+
+test "empty documents have a cursor row and preserve trailing line breaks" {
+    let e = EditorBuf.from_text("")
+    assert(e.line_count() == 1 && e.line_text(0) == "")
+    e.backspace()
+    e.delete_fwd()
+    assert(e.rev == 0 && !e.dirty && !e.undo() && !e.redo())
+    e.insert_text("one\r\ntwo\rthree\n")
+    assert(e.line_count() == 4 && e.to_text() == "one\ntwo\nthree\n")
+    assert(e.cursor == Pos { line: 3, col: 0 })
+    assert(e.undo() && e.to_text() == "")
+    assert(e.redo() && e.to_text() == "one\ntwo\nthree\n")
+    let other = EditorBuf.from_text("a\n\n")
+    assert(other.line_count() == 3 && other.to_text() == "a\n\n")
+}
+
+test "horizontal movement and both deletes respect UTF-8 scalar boundaries" {
+    let e = EditorBuf.from_text("é🌻न!")
+    e.set_cursor(Pos { line: 0, col: 4 }, false)
+    assert(e.cursor.col == 2)
+    e.move_right(false)
+    assert(e.cursor.col == 6)
+    e.move_right(true)
+    assert(e.selected_text() == "न")
+    e.move_left(false)
+    assert(!e.has_selection() && e.cursor.col == 6)
+    e.backspace()
+    assert(e.to_text() == "éन!" && e.cursor.col == 2)
+    e.delete_fwd()
+    assert(e.to_text() == "é!")
+    e.move_left(false)
+    e.delete_fwd()
+    assert(e.to_text() == "!" && e.cursor.col == 0)
+    assert(e.undo() && e.undo() && e.undo())
+    assert(e.to_text() == "é🌻न!" && e.cursor.col == 6)
+    assert(e.redo() && e.to_text() == "éन!")
+}
+
+test "vertical movement keeps the target column and snaps short lines" {
+    let e = EditorBuf.from_text("012345\nx\nabcdef")
+    e.move_line_end(false)
+    e.move_down(false)
+    assert(e.cursor == Pos { line: 1, col: 1 })
+    e.move_down(false)
+    assert(e.cursor == Pos { line: 2, col: 6 })
+    e.move_up(true)
+    assert(e.selected_text() == "\nabcdef")
+    e.move_right(false)
+    assert(e.cursor == Pos { line: 2, col: 6 } && !e.has_selection())
+    e.move_line_start(false)
+    e.move_left(false)
+    assert(e.cursor == Pos { line: 1, col: 1 })
+    e.move_right(false)
+    assert(e.cursor == Pos { line: 2, col: 0 })
+    e.set_cursor(Pos { line: 999, col: 999 }, false)
+    assert(e.cursor == Pos { line: 2, col: 6 })
+}
+
+test "reverse selection, multiline paste, undo and redo restore text and selection" {
+    let e = EditorBuf.from_text("aé\n🌻\nनz\nlast")
+    e.set_cursor(Pos { line: 2, col: 3 }, false)
+    e.set_cursor(Pos { line: 0, col: 1 }, true)
+    assert(e.selected_text() == "é\n🌻\nन")
+    e.insert_text("ब\ncd")
+    assert(!e.has_selection() && e.to_text() == "aब\ncdz\nlast")
+    assert(e.cursor == Pos { line: 1, col: 2 })
+    assert(e.undo() && e.selected_text() == "é\n🌻\nन")
+    assert(e.cursor == Pos { line: 0, col: 1 })
+    assert(e.redo() && !e.has_selection() && e.to_text() == "aब\ncdz\nlast")
+    e.select_all()
+    assert(e.selected_text() == e.to_text())
+    e.delete_fwd()
+    assert(e.to_text() == "" && e.line_count() == 1)
+    assert(e.undo() && e.has_selection())
+    e.insert_text("new")
+    assert(!e.redo() && e.to_text() == "new")
+}
+
+test "single-line replacement and joining lines are reversible" {
+    let e = EditorBuf.from_text("café\ntea\ncake")
+    e.move_line_end(false)
+    e.move_left(true)
+    e.insert_text("es")
+    assert(e.to_text() == "cafes\ntea\ncake" && e.cursor.col == 5)
+    assert(e.undo() && e.selected_text() == "é")
+    e.backspace()
+    assert(e.line_text(0) == "caf")
+    e.delete_fwd()
+    assert(e.to_text() == "caftea\ncake" && e.cursor.col == 3)
+    e.move_line_end(false)
+    e.move_right(false)
+    e.backspace()
+    assert(e.to_text() == "cafteacake" && e.cursor.col == 6)
+    assert(e.undo() && e.undo() && e.undo())
+    assert(e.to_text() == "café\ntea\ncake")
+}
+
+test "smart newline continues bullets and unchecked tasks and exits empty items" {
+    for s in ["- [x] done", "- [ ] pending", "- [X] done", "- [>] later"] {
+        let e = EditorBuf.from_text(s)
+        e.move_line_end(false)
+        e.insert_newline()
+        assert(e.line_text(1) == "- [ ] " && e.cursor.col == 6)
+        e.insert_newline()
+        assert(e.line_count() == 2 && e.line_text(1) == "" && e.cursor.col == 0)
+        assert(e.undo() && e.undo() && e.to_text() == s)
+    }
+    let e = EditorBuf.from_text("  * hello")
+    e.move_line_end(false)
+    e.insert_newline()
+    assert(e.to_text() == "  * hello\n  * ")
+    e.insert_newline()
+    assert(e.to_text() == "  * hello\n")
+    e.insert_text("- abc")
+    e.move_left(false)
+    e.insert_newline()
+    assert(e.to_text() == "  * hello\n- ab\n- c")
+}
+
+test "indent, task and time edits affect only their target line" {
+    let e = EditorBuf.from_text("🌻\nother")
+    e.move_line_end(false)
+    e.indent_line()
+    assert(e.cursor.col == 6 && e.line_text(0) == "  🌻")
+    e.toggle_task_at(0)
+    e.set_time_block_at(0, TimeRange { start_min: 420, end_min: 510 })
+    assert(e.line_text(0) == "  - [ ] 07:00-08:30 🌻")
+    assert(e.cursor.col == e.line_text(0).len())
+    e.outdent_line()
+    assert(e.line_text(0) == "- [ ] 07:00-08:30 🌻")
+    let before = e.cursor
+    e.toggle_task_at(1)
+    assert(e.line_text(1) == "- [ ] other" && e.cursor == before)
+    assert(e.undo() && e.undo() && e.undo() && e.undo() && e.undo())
+    assert(e.to_text() == "🌻\nother")
+}
+
+test "history keeps the last 128 changes and a fresh edit invalidates redo" {
+    let e = EditorBuf.from_text("top\nbottom")
+    for _ in 0..130 { e.insert_text("x") }
+    assert(e.rev == 130 && e.dirty)
+    e.mark_clean()
+    assert(!e.dirty)
+    for _ in 0..128 { assert(e.undo()) }
+    assert(!e.undo() && e.to_text() == "xxtop\nbottom")
+    assert(e.dirty && e.rev == 258)
+    assert(e.redo() && e.to_text() == "xxxtop\nbottom")
+    e.insert_text("y")
+    assert(!e.redo() && e.to_text() == "xxxytop\nbottom")
+}
+
+test "visible range is half-open, clipped, and includes partial rows" {
+    let e = EditorBuf.from_text("a\nb\nc\nd\ne")
+    let (a, b) = e.visible_range(10.0, 20.0, 10.0)
+    assert(a == 1 && b == 3)
+    let (c, d) = e.visible_range(11.0, 20.0, 10.0)
+    assert(c == 1 && d == 4)
+    let (f, g) = e.visible_range(-5.0, 100.0, 10.0)
+    assert(f == 0 && g == 5)
+    let (h, i) = e.visible_range(100.0, 10.0, 10.0)
+    assert(h == 5 && i == 5)
+    let (j, k) = e.visible_range(0.0, 10.0, 0.0)
+    assert(j == 0 && k == 0)
+}
+
+test "delete selection is a single undoable multiline edit and skips empty selections" {
+    let e = EditorBuf.from_text("café\nsecond\nend")
+    e.delete_selection()
+    assert !e.dirty && !e.undo()
+    e.set_cursor(Pos { line: 2, col: 1 }, false)
+    e.set_cursor(Pos { line: 0, col: 3 }, true)
+    e.delete_selection()
+    assert e.to_text() == "cafnd" && !e.has_selection()
+    assert e.undo() && e.selected_text() == "é\nsecond\ne"
+    assert !e.undo() && e.redo() && e.to_text() == "cafnd"
+}
+
+test "word stepping, double/triple click selection, page/doc jumps, and ordered/quote continuation" {
+    let e = EditorBuf.from_text("don't stop walking")
+    e.select_word_at(Pos { line: 0, col: 2 })
+    assert e.selected_text() == "don't"
+    e.move_doc_end(false)
+    e.move_word_left(true)
+    assert e.selected_text() == "walking"
+    e.delete_word_back()
+    assert e.to_text() == "don't stop "
+    e.move_doc_start(false)
+    e.move_word_right(false)
+    assert e.cursor.col == 5
+    e.select_line_at(0)
+    assert e.selected_text() == "don't stop "
+
+    let list = EditorBuf.from_text("1. First item\n> Quote")
+    list.set_cursor(Pos { line: 0, col: 13 }, false)
+    list.insert_newline()
+    assert list.lines[1] == "2. "
+    list.insert_newline()
+    assert list.lines[1].is_empty()
+    list.set_cursor(Pos { line: 2, col: 7 }, false)
+    list.insert_newline()
+    assert list.lines[3] == "> "
+    list.move_page(-10, false)
+    assert list.cursor.line == 0
+    list.move_page(10, true)
+    assert list.cursor.line == 3
+}

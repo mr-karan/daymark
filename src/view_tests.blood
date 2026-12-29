@@ -1,0 +1,264 @@
+namespace daymark
+
+test "studio draws the editor and the calendar at desktop size" {
+    let st = sample_state()
+    let sh = ui.Window.headless(.Dark)
+    let w = ui.Scene.open<Msg>(512, 1280.0, 820.0)
+    let text = ui.OutlineText { advance: 8.5 }
+    let _ = w.step_with(st, mut sh, text, draw_app)
+    assert w.node_count() > 100
+    let root = ui.key("studio").child("panes")
+    assert w.rect_of(root.child("center").child("editor")) is .Some(r) && r.h > 400.0
+    assert w.rect_of(root.child("rail")) is .Some(rail) && rail.w == 310.0
+}
+
+test "scene routes pointer edits, keyboard input and palette queries" {
+    let st = sample_state()
+    st.search_docs = [SearchDoc { id: "notes/river", title: "River", body: "", kind: "note" }]
+    let sh = ui.Window.headless(.Dark)
+    let w = ui.Scene.open<Msg>(640, 1280.0, 820.0)
+    let text = ui.OutlineText { advance: 8.5 }
+    let _ = w.step_with(st, mut sh, text, draw_app)
+    focus_input(mut w, mut st)
+    assert w.focused() == editor_id()
+    w.input_with(mut st, .Key { key: .End }, draw_app, on_msg)
+    w.input_with(mut st, .Commit { text: "!" }, draw_app, on_msg)
+    assert st.editor.lines[0] == "- [ ] 08:00-09:00 Morning!"
+    let _ = w.step_with(st, mut sh, text, draw_app)
+    w.input_with(mut st, .Down { x: 270.0, y: 182.0 }, draw_app, on_msg)
+    w.input_with(mut st, .Up { x: 270.0, y: 182.0 }, draw_app, on_msg)
+    assert st.summary.done_tasks == 1
+    w.input_with(mut st, .Key { key: .Char { ch: 107 }, mods: ui.Mods { cmd: true } }, draw_app, on_msg)
+    assert st.overlay == .Search
+    let _ = w.step_with(st, mut sh, text, draw_app)
+    focus_input(mut w, mut st)
+    w.input_with(mut st, .Commit { text: "rvr" }, draw_app, on_msg)
+    assert st.palette_query == "rvr"
+    w.input_with(mut st, .Key { key: .Enter }, draw_app, on_msg)
+    assert st.pending.len() == 1 && st.pending[0] is .OpenNote(id) && id == "notes/river"
+}
+
+test "timeline pointer create, move, resize and completion edit the same task" {
+    let st = sample_state()
+    let sh = ui.Window.headless(.Dark)
+    let w = ui.Scene.open<Msg>(640, 1280.0, 820.0)
+    let text = ui.OutlineText { advance: 8.5 }
+    let _ = w.step_with(st, mut sh, text, draw_app)
+    let hours = ui.key("studio").child("panes").child("rail").child("schedule").child("hours")
+    let .Some(area) = w.rect_of(hours.child("canvas").child("create")) else { assert false; return }
+    let x = area.x + 70.0
+    let y = area.y + st.timeline_cfg.hour_height_pt * 3.0
+    w.input_with(mut st, .Down { x, y }, draw_app, on_msg)
+    w.input_with(mut st, .Move { x, y: y + 76.0 }, draw_app, on_msg)
+    assert drag_preview(st.timeline_drag) == .Some(TimeRange { start_min: 540, end_min: 600 })
+    let _ = w.step_with(st, mut sh, text, draw_app)
+    w.input_with(mut st, .Up { x, y: y + 76.0 }, draw_app, on_msg)
+    assert st.editor.lines[1] == "- [ ] 09:00-10:00 New block"
+    let _ = w.step_with(st, mut sh, text, draw_app)
+    w.input_with(mut st, .Down { x, y: y + 10.0 }, draw_app, on_msg)
+    w.input_with(mut st, .Up { x, y: y + 48.0 }, draw_app, on_msg)
+    assert st.editor.lines[1] == "- [ ] 09:30-10:30 New block"
+    let _ = w.step_with(st, mut sh, text, draw_app)
+    let body = hours.child("card").index(1).child("body")
+    let .Some(grip) = w.rect_of(body.child("resize")) else { assert false; return }
+    w.input_with(mut st, .Down { x, y: grip.y + 2.0 }, draw_app, on_msg)
+    w.input_with(mut st, .Up { x, y: grip.y + 21.0 }, draw_app, on_msg)
+    assert st.editor.lines[1] == "- [ ] 09:30-10:45 New block"
+    let _ = w.step_with(st, mut sh, text, draw_app)
+    let .Some(check) = w.rect_of(body.child("title").child("check")) else { assert false; return }
+    w.input_with(mut st, .Down { x: check.x + 3.0, y: check.y + 4.0 }, draw_app, on_msg)
+    w.input_with(mut st, .Up { x: check.x + 3.0, y: check.y + 4.0 }, draw_app, on_msg)
+    assert st.editor.lines[1] == "- [x] 09:30-10:45 New block"
+}
+
+test "scrolling a thousand lines keeps the editor virtualized and positions the cursor in the visible row" {
+    let st = AppState.new(DayDate { year: 2026, month: 12, day: 28 }, std.text.join(bench_lines(), "\n"))
+    let sh = ui.Window.headless(.Dark)
+    let w = ui.Scene.open<Msg>(640, 1280.0, 820.0)
+    let text = ui.OutlineText { advance: 8.5 }
+    let _ = w.step_with(st, mut sh, text, draw_app)
+    assert w.node_count() < 1000
+    let .Some(view) = w.rect_of(editor_id()) else { assert false; return }
+    let x = view.x + 14.0
+    let y = view.y + 40.0
+    w.input_with(mut st, .Wheel { x, y, dy: 16000.0 }, draw_app, on_msg)
+    assert st.editor_scroll_y == 16000.0
+    sync_viewport(mut w, mut st)
+    let _ = w.step_with(st, mut sh, text, draw_app)
+    let page = editor_id().child("page")
+    assert w.rect_of(page.index(0)).is_none()
+    assert w.rect_of(page.index(501)) is .Some(row) && row.y <= y && row.y + row.h > y
+    assert w.node_count() < 1000
+    w.input_with(mut st, .Down { x, y }, draw_app, on_msg)
+    w.input_with(mut st, .Up { x, y }, draw_app, on_msg)
+    assert st.editor.cursor.line == 501
+}
+
+test "the editor follows a long UTF-8 line to its end" {
+    let body = "Tides"
+    for i in 0..100 { body.push(" café $i") }
+    let st = AppState.new(DayDate { year: 2026, month: 12, day: 28 }, body)
+    let _ = reduce(mut st, .Edit(.End, false))
+    let v = ui.View.new<Msg>(100, 1280.0, 820.0)
+    let start = first_visible_col(st, mut v, 0)
+    assert start > 0 && body.is_char_boundary(start)
+    assert prefix_x(mut v, body, st.parsed_lines[0], body.len()) - prefix_x(mut v, body, st.parsed_lines[0], start) < st.viewport_w
+}
+
+test "focused editor routes clipboard shortcuts" {
+    let st = sample_state()
+    let sh = ui.Window.headless(.Dark)
+    let w = ui.Scene.open<Msg>(640, 1280.0, 820.0)
+    let _ = w.step_with(st, mut sh, ui.OutlineText { advance: 8.5 }, draw_app)
+    focus_input(mut w, mut st)
+    st.editor.select_all()
+    let cmd = ui.Mods { cmd: true }
+    w.input_with(mut st, .Key { key: .Char { ch: 99 }, mods: cmd }, draw_app, on_msg)
+    assert st.pending.len() == 1 && st.pending[0] is .CopyClipboard(_) && !st.dirty_since_save
+    w.input_with(mut st, .Key { key: .Char { ch: 120 }, mods: cmd }, draw_app, on_msg)
+    assert st.pending.len() == 2 && st.pending[1] is .CopyClipboard(_) && st.editor.to_text().is_empty()
+    w.input_with(mut st, .Key { key: .Char { ch: 118 }, mods: cmd }, draw_app, on_msg)
+    assert st.pending.len() == 3 && st.pending[2] is .PasteClipboard
+}
+
+test "editor shortcuts and segmented control switch modes and flush dirty edits once" {
+    let st = sample_state()
+    let sh = ui.Window.headless(.Dark)
+    let w = ui.Scene.open<Msg>(640, 1280.0, 820.0)
+    let text = ui.OutlineText { advance: 8.5 }
+    let center = ui.key("studio").child("panes").child("center")
+    let _ = w.step_with(st, mut sh, text, draw_app)
+    focus_input(mut w, mut st)
+    for mods in [ui.Mods { cmd: true }, ui.Mods { ctrl: true }] {
+        if mods.ctrl && std.os.target_os() != 1u8 { continue }
+        w.input_with(mut st, .Commit { text: "a" }, draw_app, on_msg)
+        assert st.dirty_since_save
+        w.input_with(mut st, .Key { key: .Char { ch: 101 }, mods }, draw_app, on_msg)
+        assert st.editor_mode == .Read && st.pending.len() == 1 && st.pending[0] is .SaveActive
+        st.pending.clear()
+        let _ = w.step_with(st, mut sh, text, draw_app)
+        focus_input(mut w, mut st)
+        assert w.rect_of(center.child("read_page")).is_some() && w.rect_of(editor_id()).is_none()
+        assert w.rect_of(center.child("status").child("position")).is_none()
+        w.input_with(mut st, .Key { key: .Char { ch: 101 }, mods }, draw_app, on_msg)
+        assert st.editor_mode == .Edit && st.pending.is_empty()
+        let _ = w.step_with(st, mut sh, text, draw_app)
+        focus_input(mut w, mut st)
+        assert w.focused() == editor_id()
+    }
+    let toggle = center.child("header").child("title").child("mode")
+    for label in ["Read", "Edit"] {
+        let .Some(r) = w.rect_of(toggle.child(label)) else { assert false; return }
+        w.input_with(mut st, .Down { x: r.x + 8.0, y: r.y + 8.0 }, draw_app, on_msg)
+        w.input_with(mut st, .Up { x: r.x + 8.0, y: r.y + 8.0 }, draw_app, on_msg)
+        assert (st.editor_mode == .Read) == (label == "Read")
+        let _ = w.step_with(st, mut sh, text, draw_app)
+    }
+}
+
+test "reader renders rich Markdown, wraps long text and routes links without editing" {
+    let body = "# Route\n## Map\n### Plans\n[[River Guide|Map]] #design @maya\n- [x] Check **bold** and `code`\n> Quote\n---\n- Item\n1. First\n```js\nlet n = 1\n```\n*soft* _tint_ ~~old~~ [Site](https://example.org)\n"
+    body.push("**Distance** ")
+    for _ in 0..30 { body.push("café🌊") }
+    let st = AppState.new(DayDate { year: 2026, month: 12, day: 28 }, body)
+    let _ = reduce(mut st, .SetEditorMode(.Read))
+    st.search_docs = [SearchDoc { id: "guide", title: "River Guide", body: "", kind: "project" }]
+    st.notes = [NoteMeta { id: "guide", kind: "project", title: "River Guide", updated_ms: 1, rev: 1, open_tasks: 0, done_tasks: 0 }]
+    let sh = ui.Window.headless(.Dark)
+    let w = ui.Scene.open<Msg>(640, 640.0, 840.0)
+    let text = ui.OutlineText { advance: 8.5 }
+    let _ = w.step_with(st, mut sh, text, draw_app)
+    let page = ui.key("studio").child("panes").child("center").child("read_page")
+    assert w.rect_of(page.index(13)) is .Some(long) && long.h > 60.0
+    let decl = w.slab.v.decl
+    let visible = std.bytes.to_str(decl.bytes.view_of()) ?? ""
+    for label in ["Route", "Plans", "bold", "code", "Quote", "•", "1.", "js", "let n = 1", "soft", "tint", "old", "Site"] {
+        assert visible.contains(label)
+    }
+    for marker in ["# Route", "**", "- [x]", "[[", "]]", "`", "~~", "> Quote", "---", "https://"] {
+        assert !visible.contains(marker)
+    }
+    let .Some(task) = w.rect_of(page.index(4).child("line").child("task")) else { assert false; return }
+    w.input_with(mut st, .Down { x: task.x + 5.0, y: task.y + 6.0 }, draw_app, on_msg)
+    w.input_with(mut st, .Up { x: task.x + 5.0, y: task.y + 6.0 }, draw_app, on_msg)
+    assert st.summary.done_tasks == 1 && !st.dirty_since_save
+    let links = page.index(3).child("line").child("body").index(0).child("run")
+    for at in [0u64, 20u64] {
+        let .Some(r) = w.rect_of(links.index(at)) else { assert false; return }
+        w.input_with(mut st, .Down { x: r.x + 5.0, y: r.y + 6.0 }, draw_app, on_msg)
+        w.input_with(mut st, .Up { x: r.x + 5.0, y: r.y + 6.0 }, draw_app, on_msg)
+        if at == 0 {
+            assert st.pending.len() == 1 && st.pending[0] is .OpenNote(id) && id == "guide"
+            st.pending.clear()
+        } else { assert st.main_view == .People && st.person == "#design" }
+    }
+    assert st.editor_mode == .Read && !st.dirty_since_save && st.editor.to_text() == body
+}
+
+test "warm reader redraw keeps the scene allocation budget" {
+    let st = AppState.new(DayDate { year: 2026, month: 12, day: 28 },
+        "# Meeting notes\n- [ ] 09:00-10:00 Read **long notes** with [[River Guide|Maya]] #design @maya\n```go\nfunc main() {}\n```")
+    let _ = reduce(mut st, .ToggleReadMode)
+    assert st.placed_blocks[0].block.title == "Read long notes with Maya #design @maya"
+    let frame = bench_scene(st)
+    assert frame.errors == 0 && frame.allocs == 0
+}
+
+test "live preview hides inactive markers, reveals raw active line, and stays zero-alloc" {
+    let body = "plain active\n# Heading\n**bold** ~~old~~ ==hi== [[River Guide|Map]]\n```\n**code**\n```"
+    let st = AppState.new(DayDate { year: 2026, month: 12, day: 28 }, body)
+    let sh = ui.Window.headless(.Dark)
+    let w = ui.Scene.open<Msg>(640, 1280.0, 820.0)
+    let text = ui.OutlineText { advance: 8.5 }
+    let _ = w.step_with(st, mut sh, text, draw_app)
+    let decl = w.slab.v.decl
+    let visible = std.bytes.to_str(decl.bytes.view_of()) ?? ""
+    assert visible.contains("plain active") && visible.contains("Heading") && visible.contains("Map")
+    assert visible.contains("**code**") && !visible.contains("# Heading") && !visible.contains("[[River Guide|Map]]")
+    let _ = reduce(mut st, .EditorDown(Pos { line: 2, col: 0 }, false))
+    w.invalidate()
+    let _ = w.step_with(st, mut sh, text, draw_app)
+    let active_vis = std.bytes.to_str(w.slab.v.decl.bytes.view_of()) ?? ""
+    assert active_vis.contains("**bold**") && active_vis.contains("[[River Guide|Map]]")
+    let _ = reduce(mut st, .EditorDown(Pos { line: 0, col: 0 }, false))
+    let frame = bench_scene(st)
+    assert frame.errors == 0 && frame.allocs == 0
+}
+
+test "editor supports word/line click selection, sidebar resize, find bar, and wikilink autocomplete" {
+    let st = AppState.new(DayDate { year: 2026, month: 12, day: 28 }, "alpha don't gamma\nmeet [[")
+    st.notes = [NoteMeta { id: "notes/river", kind: "note", title: "River Guide", updated_ms: 1, rev: 1, open_tasks: 0, done_tasks: 0 }]
+    let _ = reduce(mut st, .SelectWord(Pos { line: 0, col: 8 }))
+    assert st.editor.selected_text() == "don't"
+    let _ = reduce(mut st, .SelectLine(0))
+    assert st.editor.selected_text() == "alpha don't gamma"
+    let _ = reduce(mut st, .SidebarResize(.Start, 0.0))
+    let _ = reduce(mut st, .SidebarResize(.Move, 500.0))
+    assert st.sidebar_w == 380.0
+    let _ = reduce(mut st, .SidebarResize(.Move, -500.0))
+    assert st.sidebar_w == 170.0
+    let _ = reduce(mut st, .OpenFind)
+    let _ = reduce(mut st, .FindQuery("a"))
+    assert st.find_matches.len() == 4 && st.find_idx == 0
+    let _ = reduce(mut st, .FindStep(-1))
+    assert st.find_idx == 3
+    let _ = reduce(mut st, .CloseFind)
+    assert !st.find_open && st.find_matches.is_empty()
+    let _ = reduce(mut st, .Cursor(Pos { line: 1, col: 7 }, false))
+    assert st.link_popup_open && st.link_popup_items.len() == 1
+    let _ = reduce(mut st, .Edit(.Tab, false))
+    assert st.editor.lines[1] == "meet [[River Guide]]" && !st.link_popup_open
+}
+
+test "reader draws GFM tables, highlights, strikethrough, and image placeholders with zero warm allocs" {
+    let body = "# Table\n| Col A | Col B |\n|---|---|\n| ==hi== | ~~bye~~ |\n![Trail](missing.png)\n"
+    let st = AppState.new(DayDate { year: 2026, month: 12, day: 28 }, body)
+    let _ = reduce(mut st, .SetEditorMode(.Read))
+    let sh = ui.Window.headless(.Dark)
+    let w = ui.Scene.open<Msg>(640, 1280.0, 820.0)
+    let _ = w.step_with(st, mut sh, ui.OutlineText { advance: 8.5 }, draw_app)
+    let visible = std.bytes.to_str(w.slab.v.decl.bytes.view_of()) ?? ""
+    assert visible.contains("Col A") && visible.contains("Col B") && visible.contains("Image: Trail")
+    let frame = bench_scene(st)
+    assert frame.errors == 0 && frame.allocs == 0
+}

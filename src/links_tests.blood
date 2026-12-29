@@ -1,0 +1,49 @@
+namespace daymark
+
+test "wikilink parser, resolver and rewriter preserve headings, blocks, aliases and code fences" {
+    let body = "See [[River Guide]], [[River Guide|Map]], [[River Guide#Active]], [[notes/Old#^id-1|Anchor]], `[[Skip]]`, ![[img.png]].\n```\n[[Fenced]]\n```\n"
+    let refs = parse_wikilinks(body)
+    assert refs.len() == 4
+    assert refs[0].target == "River Guide" && refs[0].alias.is_none()
+    assert refs[1].alias == .Some("Map")
+    assert refs[2].heading == .Some("Active") && refs[2].block.is_none()
+    assert refs[3].target == "notes/Old" && refs[3].block == .Some("id-1") && refs[3].alias == .Some("Anchor")
+    let before = [
+        NoteMeta { id: "projects/River Guide", kind: "project", title: "River Guide", updated_ms: 1, rev: 1, open_tasks: 0, done_tasks: 0 },
+        NoteMeta { id: "notes/Old", kind: "note", title: "Old", updated_ms: 1, rev: 1, open_tasks: 0, done_tasks: 0 },
+    ]
+    let after = [
+        NoteMeta { id: "projects/Canal Guide", kind: "project", title: "Canal Guide", updated_ms: 2, rev: 2, open_tasks: 0, done_tasks: 0 },
+        NoteMeta { id: "notes/Old", kind: "note", title: "Old", updated_ms: 1, rev: 1, open_tasks: 0, done_tasks: 0 },
+    ]
+    let spec = RenameSpec { old_id: "projects/River Guide", new_id: "projects/Canal Guide", new_title: "Canal Guide" }
+    let (rewritten, count) = rewrite_wikilinks(body, spec, before, after)
+    assert count == 3
+    assert rewritten.contains("[[Canal Guide]]")
+    assert rewritten.contains("[[Canal Guide|Map]]")
+    assert rewritten.contains("[[Canal Guide#Active]]")
+    assert rewritten.contains("[[notes/Old#^id-1|Anchor]]")
+    assert rewritten.contains("`[[Skip]]`") && rewritten.contains("![[img.png]]")
+}
+
+test "outline, heading jump, block jump and open wikilink detection handle fences and inline code" {
+    let lines = [
+        "# Title",
+        "Intro text ^intro-1",
+        "```md",
+        "# Not a heading",
+        "Text ^hidden",
+        "```",
+        "## Details",
+    ]
+    let items = outline_of(lines)
+    assert items.len() == 2 && items[0].text == "Title" && items[0].line == 0
+    assert items[1].level == 2 && items[1].text == "Details" && items[1].line == 6
+    assert heading_line(lines, "details") == .Some(6)
+    assert heading_line(lines, "not a heading").is_none()
+    assert block_line(lines, "intro-1") == .Some(1)
+    assert block_line(lines, "hidden").is_none()
+    assert open_wikilink_at("Meet [[Riv", 10) is .Some((5, "Riv"))
+    assert open_wikilink_at("Meet [[River]] and x", 20).is_none()
+    assert open_wikilink_at("Code `[[Riv", 11).is_none()
+}

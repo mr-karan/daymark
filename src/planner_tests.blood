@@ -1,0 +1,123 @@
+namespace daymark
+
+test "planner edits persist, move exactly one duplicate and forward once across years" {
+    provide { std.sys.MemFs } {
+        let db = WorkspaceStore.open_memory()?
+        defer WorkspaceStore.close(move db)
+        let st = sample_state()
+        let task = "  * [ ] Café @maya #trip [[River]]  "
+        let body = "## Planning\n$task\n$task\n\n## Active\nNotes\n"
+        let _ = db.save_note("p", "project", "P", body, 1)?
+        let _ = db.save_note("daily/2027-01-01", "daily", "Friday", "- [ ] Boat >2026-12-30", 2)?
+        load_notes(mut db, mut st)?
+        assert st.plans[0].tasks[0].overdue && st.plans[1].refs.len() == 2
+        assert st.plans[1].links.contains("River")
+        let _ = reduce(mut st, .View(.Board))
+        let effect = reduce(mut st, .Task("p", 2, .Move(1)))
+        let _ = handle_effect(mut db, mut st, move effect, "", 3)?
+        assert db.get_note("p")? is .Some(p) && p.body == "## Planning\n$task\n\n## Active\n$task\nNotes\n"
+        assert st.notes[0].id == "p" && st.plans[0].tasks[1].column == .Some(1)
+        let _ = handle_effect(mut db, mut st, .Task("p", 4, .Toggle), "", 4)?
+        assert db.get_note("p")? is .Some(p) && p.body.contains("  * [x] Café")
+        let _ = reduce(mut st, .View(.Review))
+        let _ = handle_effect(mut db, mut st, .Task("daily/2027-01-01", 0, .Forward), "", 5)?
+        assert db.get_note("daily/2027-01-01")? is .Some(d) && d.body == "- [>] Boat >2026-12-30"
+        assert db.get_note("daily/2026-12-31")? is .Some(t) && t.body.ends_with("- [ ] Boat >2026-12-30\n")
+        assert st.summary.open_tasks == 1 && st.main_view == .Review
+        assert (try handle_effect(mut db, mut st, .Task("daily/2027-01-01", 0, .Forward), "", 6)) is .Err(.Mismatch)
+    }
+}
+
+test "quick capture, theme picker and planner shortcuts work in a real scene" {
+    provide { std.sys.MemFs } {
+        let db = WorkspaceStore.open_memory()?
+        defer WorkspaceStore.close(move db)
+        let st = sample_state()
+        let sh = ui.Window.headless(.Dark)
+        let w = ui.Scene.open<Msg>(640, 1280.0, 820.0)
+        let text = ui.OutlineText { advance: 8.5 }
+        let cmd = ui.Mods { cmd: true }
+        for n in 0..5 {
+            let views = [MainView.Editor, .Tasks, .Review, .People, .Board]
+            let _ = w.step_with(st, mut sh, text, draw_app)
+            w.input_with(mut st, .Key { key: .Char { ch: 49 + n.to_u32() }, mods: cmd }, draw_app, on_msg)
+            assert st.main_view == views[n]
+        }
+        let _ = w.step_with(st, mut sh, text, draw_app)
+        w.input_with(mut st, .Key { key: .Char { ch: 106 }, mods: cmd }, draw_app, on_msg)
+        assert st.overlay == .Capture
+        let _ = w.step_with(st, mut sh, text, draw_app)
+        focus_input(mut w, mut st)
+        w.input_with(mut st, .Commit { text: "09:00-10:00 Walk" }, draw_app, on_msg)
+        w.input_with(mut st, .Key { key: .Enter }, draw_app, on_msg)
+        assert st.pending.len() == 1
+        let effect = st.pending.remove(0)?
+        assert effect is .Capture(_)
+        let _ = handle_effect(mut db, mut st, move effect, "", 4)?
+        assert st.overlay == .Closed && st.placed_blocks.len() == 1 && st.plans[0].tasks[0].title == "Walk"
+        w.invalidate()
+        let _ = w.step_with(st, mut sh, text, draw_app)
+        w.input_with(mut st, .Key { key: .Char { ch: 116 }, mods: ui.Mods { cmd: true, shift: true } }, draw_app, on_msg)
+        assert st.overlay == .Themes
+        let _ = w.step_with(st, mut sh, text, draw_app)
+        let grid = ui.key("studio").child("overlay").child("panel").child("catalog").child("swatches")
+        let .Some(card) = w.rect_of(grid.index(4)) else { assert false; return }
+        w.input_with(mut st, .Down { x: card.x + 4.0, y: card.y + 4.0 }, draw_app, on_msg)
+        w.input_with(mut st, .Up { x: card.x + 4.0, y: card.y + 4.0 }, draw_app, on_msg)
+        assert st.overlay == .Closed && st.themes[st.theme_idx].slug == "nord"
+    }
+}
+
+test "external note edits refresh a clean editor and cannot overwrite a pending edit" {
+    provide { std.sys.MemFs } {
+        let db = WorkspaceStore.open_memory()?
+        defer WorkspaceStore.close(move db)
+        let st = sample_state()
+        let _ = db.save_note(st.active_note_id, "daily", "Today", "- [ ] A", 1)?
+        assert refresh_external(mut db, mut st)?
+        assert !refresh_external(mut db, mut st)?
+        let _ = reduce(mut st, .Toggle(0))
+        let _ = db.save_note(st.active_note_id, "daily", "Today", "external edit", 2)?
+        assert refresh_external(mut db, mut st)?
+        assert st.dirty_since_save && st.editor.to_text() == "- [x] A"
+        save_active(mut db, mut st, 3)?
+        assert db.get_note("notes/conflict-3")? is .Some(copy) && copy.body == "- [x] A"
+        assert !st.dirty_since_save && st.editor.to_text() == "external edit"
+        assert db.get_note(st.active_note_id)? is .Some(n) && n.body == "external edit"
+    }
+}
+
+test "board moves preserve CRLF, Markdown metadata and the trailing newline" {
+    let line = "  * [ ] Send café proof #design @maya  "
+    let body = "## Planning\r\n$line\r\n## Active\r\nText\r\n"
+    assert edit_task(body, 1, .Move(1))? == "## Planning\r\n## Active\r\n$line\r\nText\r\n"
+}
+
+test "clicking the hub checkbox edits its source and the source chip opens it" {
+    provide { std.sys.MemFs } {
+        let db = WorkspaceStore.open_memory()?
+        defer WorkspaceStore.close(move db)
+        let st = sample_state()
+        let _ = db.save_note("notes/first", "note", "First", "- [ ] Sketch", 1)?
+        load_notes(mut db, mut st)?
+        let _ = reduce(mut st, .View(.Tasks))
+        let sh = ui.Window.headless(.Dark)
+        let w = ui.Scene.open<Msg>(640, 1280.0, 820.0)
+        let text = ui.OutlineText { advance: 8.5 }
+        let _ = w.step_with(st, mut sh, text, draw_app)
+        let row = ui.key("studio").child("panes").child("planner").child("tasks").index(0).index(0)
+        let .Some(box) = w.rect_of(row.child("icon")) else { assert false; return }
+        w.input_with(mut st, .Down { x: box.x + 6.0, y: box.y + 6.0 }, draw_app, on_msg)
+        w.input_with(mut st, .Up { x: box.x + 6.0, y: box.y + 6.0 }, draw_app, on_msg)
+        assert st.pending.len() == 1
+        let effect = st.pending.remove(0)?
+        let _ = handle_effect(mut db, mut st, move effect, "", 2)?
+        assert db.get_note("notes/first")? is .Some(doc) && doc.body == "- [x] Sketch"
+        w.invalidate()
+        let _ = w.step_with(st, mut sh, text, draw_app)
+        let .Some(chip) = w.rect_of(row.child("source")) else { assert false; return }
+        w.input_with(mut st, .Down { x: chip.x + 6.0, y: chip.y + 6.0 }, draw_app, on_msg)
+        w.input_with(mut st, .Up { x: chip.x + 6.0, y: chip.y + 6.0 }, draw_app, on_msg)
+        assert st.pending.len() == 1 && st.pending[0] is .OpenNote(id) && id == "notes/first"
+    }
+}

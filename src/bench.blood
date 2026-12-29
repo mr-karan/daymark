@@ -1,0 +1,228 @@
+namespace daymark
+
+@derive(Copy)
+priv struct Sample {
+    ns: u64
+    allocs: u64
+    work: u64
+    errors: u64
+    cold_ns: u64 = 0
+}
+
+priv fn sample(start: u64, heap: u64, work: u64, valid: bool) -> Sample {
+    let ns = std.perf.now_ns() - start
+    Sample { ns, allocs: std.perf.heap_allocs() - heap, work, errors: if valid { 0u64 } else { 1u64 } }
+}
+
+priv fn bench_lines() -> Vec<str> {
+    let lines = Vec.with_capacity<str>(1000)
+    for i in 0..1000 {
+        if i % 25 == 0 { lines.push("- [ ] 09:00-10:00 Draw route $i #design") }
+        else { lines.push("Field note $i from the river") }
+    }
+    lines
+}
+
+priv fn bench_edit(mut st: AppState) -> Sample {
+    let line = 501u64
+    st.editor.set_cursor(Pos { line, col: 0 }, false)
+    let heap = std.perf.heap_allocs()
+    let start = std.perf.now_ns()
+    st.editor.insert_text("A")
+    sync_derived(mut st)
+    let result = sample(start, heap, 1,
+        st.editor.undo_stack.len() == 1 && st.editor.undo_stack[0] is .Line { .. } &&
+        st.parsed_lines[line].title == "AField note 501 from the river" && st.placed_blocks.len() == 40)
+    if !st.editor.undo() || st.editor.lines[line] != "Field note 501 from the river" { result.errors += 1 }
+    sync_derived(mut st)
+    result
+}
+
+priv fn bench_markdown(lines: [str]) -> Sample {
+    let heap = std.perf.heap_allocs()
+    let start = std.perf.now_ns()
+    let summary = extract_summary(lines, "2026-12-28")
+    let placed = place_blocks(summary.time_blocks.view_of(), TimelineConfig {})
+    sample(start, heap, lines.len, summary.open_tasks == 40 && placed.len() == 40 && placed[39].lane_count == 40)
+}
+
+priv fn save_docs(mut db: WorkspaceStore, docs: [SearchDoc]) needs { std.sys.Fs } fails { bsqlite.Error } {
+    let items = Vec.with_capacity<BatchNoteInput>(docs.len)
+    for doc in docs {
+        items.push(BatchNoteInput { id: doc.id.clone(), kind: doc.kind.clone(), title: doc.title.clone(), body: doc.body.clone() })
+    }
+    db.save_notes_batch(items.view_of(), 1) catch { RevisionConflict { .. } => fail bsqlite.Error.Busy, _ => ? }
+}
+
+priv fn bench_store(mut matcher: fuzzy.Matcher, docs: [SearchDoc], batch: bool) -> Sample needs { std.sys.Fs, std.sys.Env } fails { bsqlite.Error } {
+    let tmp = try { std.r#test.TempDir.with_prefix("daymark-bench")? } catch { _ => fail bsqlite.Error.Io }
+    defer std.r#test.TempDir.close_quiet(move tmp)
+    let path = "${tmp.path()}/bench.sqlite"
+    let db = WorkspaceStore.open(path)?
+    defer WorkspaceStore.close(move db)
+    let heap = std.perf.heap_allocs()
+    let start = std.perf.now_ns()
+    if batch {
+        save_docs(mut db, docs)?
+    } else {
+        for doc in docs {
+            let _ = db.save_note(doc.id, doc.kind, doc.title, doc.body, 1)?
+        }
+    }
+    let hits = db.fts_search("footbridge", 500)?
+    let ranked = search_docs(mut matcher, docs, "rvg499", 8)
+    sample(start, heap, hits.len(), hits.len() == 500 && ranked.len() == 1 && ranked[0].id == "notes/499")
+}
+
+priv fn mcp_call(mut session: mcp.Session, mut db: WorkspaceStore, name: str, args: str) -> Vec<mcp.Outbound> needs { std.sys.Fs, std.sys.Clock } {
+    let packet = "{\"jsonrpc\":\"2.0\",\"id\":3,\"method\":\"tools/call\",\"params\":{\"name\":\"daymark_$name\",\"arguments\":$args}}"
+    if session.feed(packet) is .Some(.CallTool(call)) {
+        let result = handle_tool(mut db, Options { home: "bench" }, call, DayDate { year: 2026, month: 12, day: 28 }, 1)
+        let _ = session.reply_tool(call.id, move result)
+    }
+    session.take_outbound()
+}
+
+priv fn mcp_items(frames: [mcp.Outbound], key: str) -> u64 {
+    if frames.len != 1 { return 0 }
+    try {
+        let result = std.json.Cursor.new(frames[0].bytes.view_of()).field("result")?
+        if result.bool_or("isError", false)? { return 0 }
+        let items = result.field("structuredContent")?.field(key)?
+        let count = 0u64
+        while items.next_elem()? is .Some(_) { count += 1 }
+        count
+    } catch { std.json.Bad { .. } => 0u64 }
+}
+
+priv fn mcp_round(mut session: mcp.Session, mut db: WorkspaceStore) -> Sample needs { std.sys.Fs, std.sys.Clock } {
+    let heap = std.perf.heap_allocs()
+    let start = std.perf.now_ns()
+    let found = mcp_call(mut session, mut db, "search", r#"{"query":"marker 49","limit":20}"#)
+    let tasks = mcp_call(mut session, mut db, "tasks_list", r#"{"status":"open"}"#)
+    let note = mcp_call(mut session, mut db, "note_read", r#"{"note_id":"daily/2026-12-28"}"#)
+    let result = sample(start, heap, 0, true)
+    let results = mcp_items(found.view_of(), "results")
+    let open = mcp_items(tasks.view_of(), "tasks")
+    let blocks = mcp_items(note.view_of(), "time_blocks")
+    result.work = results + open + blocks
+    if results != 20 || open != 11 || blocks != 5 { result.errors = 1 }
+    result
+}
+
+priv fn bench_mcp(docs: [SearchDoc], runs: u64) -> Vec<Sample> needs { std.sys.Fs, std.sys.Env, std.sys.Clock } fails { bsqlite.Error } {
+    let tmp = try { std.r#test.TempDir.with_prefix("daymark-bench")? } catch { _ => fail bsqlite.Error.Io }
+    defer std.r#test.TempDir.close_quiet(move tmp)
+    let db = WorkspaceStore.open("${tmp.path()}/bench.sqlite")?
+    defer WorkspaceStore.close(move db)
+    db.seed_demo_workspace("2026-12-28", "2026-12-27", "2026-12-29", 1)?
+    save_docs(mut db, docs)?
+    let session = try { new_session(false)? } catch { _ => fail bsqlite.Error.Usage }
+    let _ = session.feed(r#"{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-11-25","capabilities":{},"clientInfo":{"name":"bench","version":"1"}}}"#)
+    let _ = session.take_outbound()
+    let _ = session.feed(r#"{"jsonrpc":"2.0","method":"notifications/initialized"}"#)
+    if !(session.phase() is .Ready) { fail bsqlite.Error.Usage }
+    let _ = mcp_round(mut session, mut db)
+    let samples = Vec.with_capacity<Sample>(runs)
+    for _ in 0..runs { samples.push(mcp_round(mut session, mut db)) }
+    samples
+}
+
+priv fn bench_scene(st: AppState) -> Sample {
+    let sh = ui.Window.headless(.Dark)
+    let scene = ui.Scene.open<Msg>(640, 1280.0, 820.0)
+    let text = ui.OutlineText { advance: 8.5 }
+    let cold = std.perf.now_ns()
+    let first = scene.step_with(st, mut sh, text, draw_app)
+    let cold_ns = std.perf.now_ns() - cold
+    let count = scene.node_count()
+    // Both rotating draft buffers must be populated before counting a warm redraw.
+    scene.invalidate()
+    let _ = scene.step_with(st, mut sh, text, draw_app)
+    scene.invalidate()
+    let heap = std.perf.heap_allocs()
+    let start = std.perf.now_ns()
+    let frame = scene.step_with(st, mut sh, text, draw_app)
+    let result = sample(start, heap, count, !(first is .Idle) && !(frame is .Idle) && count > 100 && scene.node_count() == count)
+    result.cold_ns = cold_ns
+    result
+}
+
+priv fn median(sorted: [u64]) -> u64 {
+    let mid = sorted.len / 2
+    if sorted.len % 2 == 1 { return sorted[mid] }
+    sorted[mid - 1] + (sorted[mid] - sorted[mid - 1]) / 2
+}
+
+priv fn report_bench(name: str, samples: [Sample]) -> u64 needs { std.sys.Stdio } {
+    let times = Vec.new<u64>()
+    let allocs = Vec.new<u64>()
+    let cold = Vec.new<u64>()
+    let errors = 0u64
+    let work = 0u64
+    for i in 0..samples.len {
+        let s = samples[i]
+        times.push(s.ns)
+        allocs.push(s.allocs)
+        if s.cold_ns > 0 { cold.push(s.cold_ns) }
+        errors += s.errors
+        work += s.work
+        let extra = if s.cold_ns > 0 { " cold_ns=${s.cold_ns}" } else { "" }
+        print_line("$name run=${i + 1} ns=${s.ns} warm_allocs=${s.allocs} work_count=${s.work} error_count=${s.errors}$extra")
+    }
+    times.sort()
+    allocs.sort()
+    cold.sort()
+    let extra = if cold.len() == samples.len { " cold_median_ns=${median(cold.view_of())}" } else { "" }
+    print_line("$name median_ns=${median(times.view_of())} min_ns=${times[0]} max_ns=${times[times.len() - 1]} warm_allocs=${median(allocs.view_of())} work_count=$work error_count=$errors$extra")
+    errors
+}
+
+priv fn run_bench(runs: u64) -> u8 needs { std.sys.Stdio, std.sys.Fs, std.sys.Env, std.sys.Clock } {
+    let lines = bench_lines()
+    let st = AppState.new(DayDate { year: 2026, month: 12, day: 28 }, std.text.join(lines, "\n"))
+    let docs = Vec.with_capacity<SearchDoc>(500)
+    for i in 0..500 {
+        docs.push(SearchDoc { id: "notes/$i", kind: "note", title: "River Guide $i", body: "Cross the footbridge at marker $i" })
+    }
+    let matcher = fuzzy.Matcher.new(.Smart)
+    let _ = search_docs(mut matcher, docs.view_of(), "rvg499", 8)
+    let _ = bench_edit(mut st)
+    let edits = Vec.new<Sample>()
+    let markdown = Vec.new<Sample>()
+    let store = Vec.new<Sample>()
+    let batched = Vec.new<Sample>()
+    let redraw = Vec.new<Sample>()
+    let reader = Vec.new<Sample>()
+    for _ in 0..runs {
+        edits.push(bench_edit(mut st))
+        markdown.push(bench_markdown(lines.view_of()))
+        for batch in [false, true] {
+            let result = try { bench_store(mut matcher, docs.view_of(), batch)? } catch {
+                e => {
+                    std.sys.Stdio.eprintln("store_fts_500 error: $e")
+                    Sample { ns: 0, allocs: 0, work: 0, errors: 1 }
+                }
+            }
+            if batch { batched.push(result) } else { store.push(result) }
+        }
+        redraw.push(bench_scene(st))
+        let _ = set_editor_mode(mut st, .Read)
+        reader.push(bench_scene(st))
+        let _ = set_editor_mode(mut st, .Edit)
+    }
+    let agent: Vec<Sample> = try { bench_mcp(docs.view_of(), runs)? } catch {
+        e => {
+            std.sys.Stdio.eprintln("mcp_tool_roundtrip error: $e")
+            [Sample { ns: 0, allocs: 0, work: 0, errors: 1 }]
+        }
+    }
+    let errors = report_bench("editor_1k_edit", edits.view_of())
+    errors += report_bench("markdown_timeline_1k", markdown.view_of())
+    errors += report_bench("store_fts_500", store.view_of())
+    errors += report_bench("batch_fts_500", batched.view_of())
+    errors += report_bench("mcp_tool_roundtrip", agent.view_of())
+    errors += report_bench("ui_scene_redraw", redraw.view_of())
+    errors += report_bench("reader_scene_redraw", reader.view_of())
+    if errors == 0 { 0u8 } else { 1u8 }
+}

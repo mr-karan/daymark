@@ -1,0 +1,183 @@
+namespace daymark
+
+@derive(Copy, Eq, Show)
+pub enum MainView { Editor, Tasks, Review, People, Board }
+
+@derive(Copy, Eq, Show)
+pub enum TaskFilter { All, Open, Overdue, Done }
+
+@derive(Copy, Eq, Show)
+pub enum Overlay { Closed, Search, Revisions, Themes, Capture, Rename }
+
+pub fn view_slug(view_id: MainView) -> str {
+    match view_id {
+        .Editor => "editor"
+        .Tasks => "tasks"
+        .Review => "review"
+        .People => "people"
+        .Board => "board"
+    }
+}
+
+pub fn parse_view(name: str) -> Option<MainView> {
+    for v in [MainView.Editor, .Tasks, .Review, .People, .Board] {
+        if view_slug(v) == name { return .Some(v) }
+    }
+    .None
+}
+
+priv const COLUMNS: [str; 4] = ["Planning", "Active", "Waiting", "Done"]
+
+priv fn section(line: str) -> Option<u64> {
+    for i in 0..COLUMNS.len() {
+        if line.trim() == "## ${COLUMNS[i]}" { return .Some(i) }
+    }
+    .None
+}
+
+@derive(std.Json)
+pub struct PlannerTask {
+    pub note_id: str
+    pub line_index: u64
+    pub title: str
+    pub status: str
+    pub overdue: bool
+    pub time: str
+    pub column: Option<u64>
+}
+
+pub struct Reference {
+    pub line_index: u64
+    pub text: str
+    pub names: Vec<str>
+}
+
+pub struct PlanDoc {
+    pub tasks: Vec<PlannerTask> = []
+    pub refs: Vec<Reference> = []
+    pub links: Set<str> = Set.new<str>()
+}
+
+priv fn plan_doc(doc: SearchDoc, today: str) -> PlanDoc {
+    let plan = PlanDoc {}
+    let lines = doc.body.split("\n")
+    let column: Option<u64> = .None
+    for i in 0..lines.len() {
+        let line = lines[i]
+        let p = parse_line(line)
+        if p.heading_level == 1 || p.heading_level == 2 { column = section(line) }
+        for link in p.links { let _ = plan.links.insert(link.clone()) }
+        if !p.tags.is_empty() || !p.mentions.is_empty() {
+            let names = Vec.new<str>()
+            for name in p.mentions { names.push("@$name") }
+            for name in p.tags { names.push("#$name") }
+            plan.refs.push(Reference { line_index: i, text: line.clone(), names })
+        }
+        let .Some(mark) = p.task else { continue }
+        if mark == .Cancelled { continue }
+        let overdue = false
+        if mark == .Open {
+            for date in p.date_refs { if date < today { overdue = true } }
+            if p.date_refs.is_empty() && doc.kind == "daily" && doc.id < "daily/$today" { overdue = true }
+        }
+        let time = if p.time_range is .Some(r) { format_time_range(r) } else { "" }
+        let status = if mark == .Done { "done" } else if mark == .Scheduled { "scheduled" } else { "open" }
+        plan.tasks.push(PlannerTask { note_id: doc.id.clone(), line_index: i, title: p.title, status, overdue, time, column })
+    }
+    plan
+}
+
+priv fn accepts_task(t: PlannerTask, filter: TaskFilter) -> bool {
+    match filter {
+        .All => true
+        .Open => t.status != "done"
+        .Done => t.status == "done"
+        .Overdue => t.overdue
+    }
+}
+
+@derive(Copy)
+pub enum TaskEdit {
+    Toggle
+    Schedule(TimeRange)
+    Move(u64)
+    Forward
+}
+
+priv fn edit_task(body: str, index: u64, edit: TaskEdit) -> str fails { bsqlite.Error } {
+    let newline = if body.contains("\r\n") { "\r\n" } else { "\n" }
+    let lines = body.split(newline)
+    if index >= lines.len() { fail bsqlite.Error.NotFound }
+    let line = lines[index].clone()
+    let at = skip_spaces(line, 0)
+    let .Some(status) = task_marker(line, at) else { fail bsqlite.Error.Mismatch }
+    match edit {
+        .Toggle => lines[index] = toggle_task_line(line)
+        .Schedule(range) => {
+            if range.start_min >= range.end_min || range.end_min > 1440 { fail bsqlite.Error.Usage }
+            lines[index] = set_time_block_line(line, range)
+        }
+        .Forward => {
+            if status != .Open { fail bsqlite.Error.Mismatch }
+            lines[index] = "${line[0..at + 3]}>${line[at + 4..line.len()]}"
+        }
+        .Move(dest) => {
+            if dest >= COLUMNS.len() { fail bsqlite.Error.Usage }
+            let next = Vec.new<str>()
+            let moved = false
+            for i in 0..lines.len() {
+                if i == index { continue }
+                next.push(lines[i].clone())
+                if !moved && section(lines[i]) == .Some(dest) {
+                    next.push(line.clone())
+                    moved = true
+                }
+            }
+            if !moved {
+                next.push("## ${COLUMNS[dest]}")
+                next.push(line)
+                if body.ends_with(newline) { next.push("") }
+            }
+            return std.text.join(next, newline)
+        }
+    }
+    std.text.join(lines, newline)
+}
+
+priv fn append_input(mut db: WorkspaceStore, id: str, line: str) -> BatchNoteInput needs { std.sys.Fs } fails { bsqlite.Error } {
+    if line.trim().is_empty() || line.contains("\n") || line.contains("\r") { fail bsqlite.Error.Usage }
+    if db.get_note(id)? is .Some(n) {
+        let body = n.body.clone()
+        let newline = if body.contains("\r\n") { "\r\n" } else { "\n" }
+        if !body.is_empty() && !body.ends_with("\n") { body.push(newline) }
+        body.push(line)
+        body.push(newline)
+        return BatchNoteInput { id: id.clone(), kind: n.kind.clone(), title: n.title.clone(), body, expected_rev: .Some(n.rev) }
+    }
+    if !id.starts_with("daily/") || parse_iso(id[6..id.len()]).is_none() { fail bsqlite.Error.NotFound }
+    let title = id[6..id.len()].clone()
+    BatchNoteInput { id: id.clone(), kind: "daily", title: title.clone(), body: "# $title\n\n$line\n", expected_rev: .Some(0) }
+}
+
+priv fn save_input(mut db: WorkspaceStore, item: BatchNoteInput, now: i64) -> StoredNote needs { std.sys.Fs } fails { bsqlite.Error, RevisionConflict } {
+    db.save_note_cas(item.id, item.kind, item.title, item.body, now, item.expected_rev)?
+}
+
+priv fn change_task(mut db: WorkspaceStore, id: str, index: u64, edit: TaskEdit, today: DayDate, now: i64, expected: Option<i64>, previous_line: Option<str> = .None) -> StoredNote needs { std.sys.Fs } fails { bsqlite.Error, RevisionConflict } {
+    let .Some(n) = db.get_note(id)? else { fail bsqlite.Error.NotFound }
+    if expected is .Some(rev) && rev != n.rev { fail RevisionConflict { expected: rev, actual: n.rev } }
+    if previous_line is .Some(line) && split_lines(n.body).get_cloned(index) != .Some(line.clone()) {
+        fail bsqlite.Error.Mismatch
+    }
+    let body = edit_task(n.body, index, edit)?
+    if edit is .Forward {
+        let target = note_id(today)
+        if target == id { fail bsqlite.Error.Usage }
+        let copy = append_input(mut db, target, split_lines(n.body)[index])?
+        let original = BatchNoteInput { id: id.clone(), kind: n.kind.clone(), title: n.title.clone(), body, expected_rev: .Some(n.rev) }
+        db.save_notes_batch([original, copy], now)?
+        let .Some(saved) = db.get_note(id)? else { fail bsqlite.Error.NotFound }
+        return saved
+    }
+    db.save_note_cas(id, n.kind, n.title, body, now, .Some(n.rev))?
+}

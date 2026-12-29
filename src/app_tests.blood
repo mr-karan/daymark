@@ -1,0 +1,231 @@
+namespace daymark
+
+test "saving updates search, navigation saves pending edits and restore makes a revision" {
+    provide { std.sys.MemFs } {
+        let db = WorkspaceStore.open_memory()?
+        defer WorkspaceStore.close(move db)
+        let st = sample_state()
+        let _ = db.save_note(st.active_note_id, "daily", st.active_note_title, st.editor.to_text(), 1)?
+        load_notes(mut db, mut st)?
+        open_note(mut db, mut st, "daily/2026-12-31")?
+        let _ = reduce(mut st, .Toggle(0))
+        let _ = handle_effect(mut db, mut st, .LoadRevisions, "", 2)?
+        assert st.revisions.len() == 2 && st.can_restore
+        assert st.rev_diff_text.contains("+- [x]") && st.rev_diff_text.contains("-- [ ]")
+        let effect = reduce(mut st, .Restore)
+        assert effect is .SaveActive
+        let _ = handle_effect(mut db, mut st, move effect, "", 3)?
+        assert db.list_revisions(st.active_note_id)?.len() == 3
+        assert st.search_docs.len() == 1 && st.search_docs[0].body.contains("- [ ]")
+        let _ = handle_effect(mut db, mut st, .CreateNewNote, "", 4)?
+        let _ = reduce(mut st, .Input("Map"))
+        let _ = handle_effect(mut db, mut st, .OpenNote("daily/2026-12-31"), "", 5)?
+        assert db.get_note("notes/4")? is .Some(note) && note.title == "Map"
+        assert st.summary.open_tasks == 1 && st.placed_blocks.len() == 1
+    }
+}
+
+test "CLI separates headless options from file commands and rejects invalid values" {
+    let .Some(o) = parse_options(["--theme", "light", "--headless-render", "out.png", "--frames", "3", "--palette"]) else { assert false; return }
+    assert o.theme == "light" && o.frames == 3 && o.headless && o.overlay == .Search
+    assert parse_options(["--bench"]) is .Some(b) && b.command is .Bench(7)
+    assert parse_options(["--backup"]).is_none()
+    assert parse_options(["--frames", "0"]).is_none()
+    assert parse_options(["--theme", "purple"]) is .Some(custom) && custom.theme == "purple"
+}
+
+test "save open new history and quit preserve a dirty draft after an external edit" {
+    provide { std.sys.MemFs } {
+        let actions: Vec<Msg> = [.Save, .Open("other"), .NewNote, .History, .Quit]
+        for msg in move actions {
+            let db = WorkspaceStore.open_memory()?
+            defer WorkspaceStore.close(move db)
+            let st = sample_state()
+            let id = st.active_note_id.clone()
+            let _ = db.save_note(id, "daily", "Today", "before", 1)?
+            let _ = db.save_note("notes/conflict-5", "note", "Existing", "old", 1)?
+            let _ = db.save_note("other", "note", "Other", "different", 1)?
+            load_notes(mut db, mut st)?
+            st.editor.select_all()
+            let _ = reduce(mut st, .Input("my draft"))
+            let _ = db.save_note(id, "daily", "Changed", "external", 2)?
+            let quit = msg is .Quit
+            let open = msg is .Open(_)
+            let new_note = msg is .NewNote
+            let effect = reduce(mut st, move msg)
+            assert handle_effect(mut db, mut st, move effect, "", 5)? == !quit
+            assert db.get_note("notes/conflict-5-1")? is .Some(copy) && copy.body == "my draft" && copy.kind == "note" && copy.title == "Conflict: Today"
+            assert db.get_note("notes/conflict-5")? is .Some(old) && old.body == "old"
+            assert st.status_msg == "External edit detected. Saved your copy to notes/conflict-5-1."
+            assert !st.dirty_since_save && !st.editor.dirty && cached_rev(st, id) == .Some(2)
+            if open { assert st.active_note_id == "other" && st.editor.to_text() == "different" }
+            else if new_note { assert st.active_note_id == "notes/5" }
+            else { assert st.editor.to_text() == "external" && st.active_rev == 2 }
+        }
+    }
+}
+
+test "refresh observes creation edits and deletion while protecting dirty buffers" {
+    provide { std.sys.MemFs } {
+        let db = WorkspaceStore.open_memory()?
+        defer WorkspaceStore.close(move db)
+        let st = sample_state()
+        let id = st.active_note_id.clone()
+        let _ = db.save_note(id, "daily", "Today", "one", 1)?
+        load_notes(mut db, mut st)?
+        assert !refresh_external(mut db, mut st)?
+        let _ = reduce(mut st, .Query("Orchid"))
+        let _ = db.save_note("other", "note", "Orchid", "- [ ] outside", 1)?
+        assert refresh_external(mut db, mut st)? && st.palette_results.len() == 1
+        let _ = db.save_note(id, "daily", "Today", "two", 1)?
+        assert refresh_external(mut db, mut st)? && st.editor.to_text() == "two" && st.active_rev == 2
+        let _ = db.delete_note(id)?
+        assert refresh_external(mut db, mut st)? && st.editor.to_text().is_empty() && st.active_rev == 0
+        let _ = db.save_note(id, "daily", "Today", "three", 1)?
+        assert refresh_external(mut db, mut st)?
+        let _ = reduce(mut st, .Dismiss)
+        st.editor.select_all()
+        let _ = reduce(mut st, .Input("draft"))
+        let _ = db.save_note("new", "note", "", "", 2)?
+        assert refresh_external(mut db, mut st)? && st.notes.len() == 3
+        let _ = db.save_note(id, "daily", "Today", "four", 1)?
+        assert refresh_external(mut db, mut st)? && st.active_rev == 1 && cached_rev(st, id) == .Some(2)
+        let _ = db.delete_note(id)?
+        assert refresh_external(mut db, mut st)? && st.notes.len() == 2 && st.editor.to_text() == "draft"
+        save_active(mut db, mut st, 7)?
+        assert st.active_rev == 0 && st.editor.to_text().is_empty() && !st.dirty_since_save
+        assert db.get_note("notes/conflict-7")? is .Some(copy) && copy.body == "draft"
+        assert !refresh_external(mut db, mut st)?
+    }
+}
+
+test "inactive task edits use fresh note text and refresh on a removed task" {
+    provide { std.sys.MemFs } {
+        let db = WorkspaceStore.open_memory()?
+        defer WorkspaceStore.close(move db)
+        let st = sample_state()
+        let _ = db.save_note("other", "note", "", "- [ ] task", 1)?
+        load_notes(mut db, mut st)?
+        let _ = db.save_note("other", "note", "", "- [ ] task\nexternal", 2)?
+        assert handle_effect(mut db, mut st, .Task("other", 0, .Toggle), "", 3)?
+        assert db.get_note("other")? is .Some(n) && n.rev == 3 && n.body == "- [x] task\nexternal"
+        let _ = db.save_note("other", "note", "", "- [ ] different", 4)?
+        assert (try handle_effect(mut db, mut st, .Task("other", 0, .Toggle), "", 5)) is .Err(.Mismatch)
+        assert db.get_note("other")? is .Some(n) && n.body == "- [ ] different"
+        let _ = db.save_note("other", "note", "", "removed", 4)?
+        assert (try handle_effect(mut db, mut st, .Task("other", 0, .Toggle), "", 5)) is .Err(.Mismatch)
+        assert !st.status_msg.is_empty() && st.search_docs[0].body == "removed"
+    }
+}
+
+test "LaunchServices flags do not consume Daymark options" {
+    let args = ["-psn_0_12345", "-NSDocumentRevisionsDebugMode", "YES", "--home", "/tmp/example"]
+    assert parse_options(args) is .Some(o) && o.home == "/tmp/example" && o.command is .Studio
+    assert parse_options(["--home", "here", "-NSDocumentRevisionsDebugMode", "NO"]) is .Some(n) && n.home == "here"
+    assert parse_options(["-unknown"]).is_none()
+}
+
+test "default home follows the native user data directory" {
+    assert default_home("", "").is_empty()
+    if std.os.target_os() == 1u8 {
+        assert default_home("/home/test", "/data") == "/home/test/Library/Application Support/Daymark"
+    } else {
+        assert default_home("/home/test", "/data") == "/data/daymark"
+        assert default_home("/home/test", "") == "/home/test/.local/share/daymark"
+        assert default_home("", "/data") == "/data/daymark"
+    }
+}
+
+test "read flag and live toggle save the current draft and keep linked notes read-only" {
+    assert parse_options(["--read", "--theme", "daymark-light"]) is .Some(o) && o.read_mode && !o.read_only
+    assert parse_options(["mcp", "--read-only"]) is .Some(m) && m.read_only && !m.read_mode
+    provide { std.sys.MemFs } {
+        let db = WorkspaceStore.open_memory()?
+        defer WorkspaceStore.close(move db)
+        let st = sample_state()
+        let _ = db.save_note("notes/map", "note", "Map", "# Map", 1)?
+        load_notes(mut db, mut st)?
+        let _ = reduce(mut st, .Input("[[Map]]"))
+        let _ = db.enqueue_agent_command("toggle_read_mode", "{}", 2)?
+        let commands = db.poll_pending_commands()?
+        run_control(mut db, mut st, commands[0], "", 3)?
+        assert st.editor_mode == .Read && !st.dirty_since_save
+        assert db.get_note(st.active_note_id)? is .Some(saved) && saved.body == "[[Map]]"
+        let link = reduce(mut st, .Link("Map"))
+        let _ = handle_effect(mut db, mut st, move link, "", 4)?
+        assert st.active_note_id == "notes/map" && st.editor_mode == .Read
+        let day = reduce(mut st, .Day(st.today))
+        let _ = handle_effect(mut db, mut st, move day, "", 5)?
+        assert st.editor.to_text() == "[[Map]]" && st.editor_mode == .Read
+        let _ = handle_effect(mut db, mut st, .CreateNewNote, "", 6)?
+        assert st.editor_mode == .Edit && st.editor.has_selection()
+        let _ = reduce(mut st, .Input("New map"))
+        assert st.editor.lines[0] == "# New map"
+    }
+}
+
+test "permanent save errors recover dirty drafts to a conflict copy and pending effects stay FIFO" {
+    provide { std.sys.MemFs } {
+        let db = WorkspaceStore.open_memory()?
+        defer WorkspaceStore.close(move db)
+        let st = sample_state()
+        let _ = db.db.exec("INSERT INTO notes(id,kind,title,body,updated_ms,rev,id_lower) VALUES('notes/Bad:id','note','Bad','old',1,1,'notes/bad:id')")?
+        st.active_note_id = "notes/Bad:id"
+        st.active_note_kind = "note"
+        st.active_note_title = "Bad"
+        st.active_rev = 1
+        st.editor = EditorBuf.from_text("saved draft")
+        st.dirty_since_save = true
+        assert handle_effect(mut db, mut st, .Quit, "", 9)? == false
+        assert !st.dirty_since_save && st.status_msg.contains("notes/conflict-9")
+        assert db.get_note("notes/conflict-9")? is .Some(copy) && copy.body == "saved draft"
+        push_effect(mut st, .CopyClipboard("cut text"))
+        push_effect(mut st, .None)
+        push_effect(mut st, .SaveActive)
+        assert st.pending.len() == 2 && st.pending[0] is .CopyClipboard(_) && st.pending[1] is .SaveActive
+    }
+}
+
+test "rename effect, outline jump, back/forward history, prefs, and stats persist cleanly" {
+    provide { std.sys.SystemFs, std.sys.SystemEnv } {
+        let tmp = std.r#test.TempDir.with_prefix("daymark-prefs")?
+        defer std.r#test.TempDir.close_quiet(move tmp)
+        let home = tmp.path()
+        let db = WorkspaceStore.open_memory()?
+        defer WorkspaceStore.close(move db)
+        let st = sample_state()
+        let _ = db.save_note("notes/first", "note", "First", "# First\n\n## Section\nLink [[Second]]", 1)?
+        let _ = db.save_note("notes/second", "note", "Second", "# Second\nBack [[First]]", 2)?
+        load_notes(mut db, mut st)?
+        open_note(mut db, mut st, "notes/first", home)?
+        st.nav_back.clear()
+        let _ = reduce(mut st, .JumpLine(2))
+        assert st.editor.cursor.line == 2
+        open_note(mut db, mut st, "notes/second", home)?
+        assert st.nav_back.len() == 1
+        let back = reduce(mut st, .NavBack)
+        let _ = handle_effect(mut db, mut st, move back, home, 3)?
+        assert st.active_note_id == "notes/first" && st.nav_back.is_empty() && st.nav_forward.len() == 1
+        let fwd = reduce(mut st, .NavForward)
+        let _ = handle_effect(mut db, mut st, move fwd, home, 4)?
+        assert st.active_note_id == "notes/second" && st.nav_back.len() == 1 && st.nav_forward.is_empty()
+        let _ = reduce(mut st, .OpenRename)
+        let _ = reduce(mut st, .RenameText("projects/renamed"))
+        let ren = reduce(mut st, .SubmitRename)
+        let _ = handle_effect(mut db, mut st, move ren, home, 5)?
+        assert st.active_note_id == "projects/renamed" && st.status_msg.contains("1 links updated")
+        st.sidebar_open = false
+        st.sidebar_w = 264.0
+        st.live_preview = false
+        st.editor_mode = .Read
+        save_ui_prefs(mut db, st)?
+        let restored = sample_state()
+        let (last_id, _, _) = load_ui_prefs(mut db, mut restored, Options { home: home.clone() })?
+        assert last_id == "projects/renamed" && !restored.sidebar_open && restored.sidebar_w == 264.0
+        assert !restored.live_preview && restored.editor_mode == .Read
+        let stats = SessionStats { enabled: true, start_ns: 0, first_frame_us: 120, frames: 2, total_step_ns: 400000, max_step_us: 250 }
+        assert write_session_stats(home, stats)
+        let raw = std.sys.Fs.read_text("$home/stats.txt")?
+        assert raw.contains("first_frame_us=120") && raw.contains("avg_step_us=200")
+    }
+}

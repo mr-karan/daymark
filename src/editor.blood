@@ -1,0 +1,432 @@
+namespace daymark
+
+@derive(Copy, Eq, Show)
+pub struct Pos { pub line: u64, pub col: u64 }
+
+// The other side of an edit lives in the buffer until undo or redo swaps it out.
+pub enum UndoOp {
+    Line { line: u64, text: str, cursor: Pos, anchor: Option<Pos> }
+    Full { lines: Vec<str>, cursor: Pos, anchor: Option<Pos> }
+}
+
+pub struct EditorBuf {
+    pub lines: Vec<str>
+    pub cursor: Pos = Pos { line: 0, col: 0 }
+    pub anchor: Option<Pos> = .None
+    pub desired_col: Option<u64> = .None
+    pub undo_stack: Vec<UndoOp> = []
+    pub redo_stack: Vec<UndoOp> = []
+    pub rev: u64 = 0
+    pub dirty: bool = false
+    pub changed_line: Option<u64> = .None
+}
+
+priv fn split_lines(text: str) -> Vec<str> {
+    if text.contains("\r") { return text.replace("\r\n", "\n").replace("\r", "\n").split("\n") }
+    text.split("\n")
+}
+
+pub fn EditorBuf.from_text(text: str) -> EditorBuf {
+    EditorBuf { lines: split_lines(text) }
+}
+
+pub fn EditorBuf.to_text(e: EditorBuf) -> str { std.text.join(e.lines, "\n") }
+
+pub fn EditorBuf.line_count(e: EditorBuf) -> u64 { e.lines.len() }
+
+pub fn EditorBuf.line_text(e: EditorBuf, idx: u64) -> str {
+    e.lines.get_cloned(idx) ?? ""
+}
+
+pub fn EditorBuf.mark_clean(mut e: EditorBuf) { e.dirty = false }
+
+pub fn EditorBuf.has_selection(e: EditorBuf) -> bool {
+    if e.anchor is .Some(a) { a != e.cursor } else { false }
+}
+
+pub fn EditorBuf.ordered_selection(e: EditorBuf) -> Option<(Pos, Pos)> {
+    let .Some(a) = e.anchor else { return .None }
+    let b = e.cursor
+    if a == b { return .None }
+    if a.line < b.line || (a.line == b.line && a.col < b.col) { .Some((a, b)) }
+    else { .Some((b, a)) }
+}
+
+pub fn EditorBuf.selected_text(e: EditorBuf) -> str {
+    let .Some((a, b)) = e.ordered_selection() else { return "" }
+    if a.line == b.line { return e.lines[a.line][a.col..b.col].clone() }
+    let s = e.lines[a.line][a.col..e.lines[a.line].len()].clone()
+    for i in a.line + 1..b.line {
+        s.push("\n")
+        s.push(e.lines[i])
+    }
+    s.push("\n")
+    s.push(e.lines[b.line][0..b.col])
+    s
+}
+
+pub fn EditorBuf.clear_selection(mut e: EditorBuf) { e.anchor = .None }
+
+pub fn EditorBuf.select_all(mut e: EditorBuf) {
+    e.anchor = .Some(Pos { line: 0, col: 0 })
+    let line = e.lines.len() - 1
+    e.cursor = Pos { line, col: e.lines[line].len() }
+    e.desired_col = .None
+}
+
+pub fn EditorBuf.set_cursor(mut e: EditorBuf, pos: Pos, extend: bool) {
+    if !extend { e.clear_selection() }
+    else if e.anchor.is_none() { e.anchor = .Some(e.cursor) }
+    let line = std.num.min(pos.line, e.lines.len() - 1)
+    let col = e.lines[line].floor_char_boundary(std.num.min(pos.col, e.lines[line].len()))
+    e.cursor = Pos { line, col }
+    e.desired_col = .None
+}
+
+priv fn left_pos(e: EditorBuf) -> Pos {
+    let p = e.cursor
+    if p.col > 0 {
+        let line = e.lines[p.line]
+        return Pos { line: p.line, col: ui.edit_step(line, 0, line.len(), p.col, false, .Grapheme) }
+    }
+    if p.line == 0 { return p }
+    Pos { line: p.line - 1, col: e.lines[p.line - 1].len() }
+}
+
+priv fn right_pos(e: EditorBuf) -> Pos {
+    let p = e.cursor
+    let line = e.lines[p.line]
+    if p.col == line.len() {
+        if p.line + 1 == e.lines.len() { return p }
+        return Pos { line: p.line + 1, col: 0 }
+    }
+    Pos { line: p.line, col: ui.edit_step(line, 0, line.len(), p.col, true, .Grapheme) }
+}
+
+priv fn word_left_pos(e: EditorBuf) -> Pos {
+    let p = e.cursor
+    if p.col > 0 {
+        let line = e.lines[p.line]
+        return Pos { line: p.line, col: ui.edit_step(line, 0, line.len(), p.col, false, .Word) }
+    }
+    if p.line == 0 { return p }
+    Pos { line: p.line - 1, col: e.lines[p.line - 1].len() }
+}
+
+priv fn word_right_pos(e: EditorBuf) -> Pos {
+    let p = e.cursor
+    let line = e.lines[p.line]
+    if p.col == line.len() {
+        if p.line + 1 == e.lines.len() { return p }
+        return Pos { line: p.line + 1, col: 0 }
+    }
+    Pos { line: p.line, col: ui.edit_step(line, 0, line.len(), p.col, true, .Word) }
+}
+
+pub fn EditorBuf.move_word_left(mut e: EditorBuf, extend: bool) {
+    let target = word_left_pos(e)
+    e.set_cursor(target, extend)
+}
+
+pub fn EditorBuf.move_word_right(mut e: EditorBuf, extend: bool) {
+    let target = word_right_pos(e)
+    e.set_cursor(target, extend)
+}
+
+pub fn EditorBuf.move_doc_start(mut e: EditorBuf, extend: bool) {
+    e.set_cursor(Pos { line: 0, col: 0 }, extend)
+}
+
+pub fn EditorBuf.move_doc_end(mut e: EditorBuf, extend: bool) {
+    let last = e.lines.len() - 1
+    e.set_cursor(Pos { line: last, col: e.lines[last].len() }, extend)
+}
+
+pub fn EditorBuf.move_page(mut e: EditorBuf, delta: i64, extend: bool) {
+    let cur = e.cursor.line.to_i64() + delta
+    let last = (e.lines.len() - 1).to_i64()
+    let line = std.num.max(0i64, std.num.min(last, cur)).to_u64()
+    move_vertical(mut e, line, extend)
+}
+
+pub fn EditorBuf.select_word_at(mut e: EditorBuf, pos: Pos) {
+    let line_idx = std.num.min(pos.line, e.lines.len() - 1)
+    let line = e.lines[line_idx]
+    let col = line.floor_char_boundary(std.num.min(pos.col, line.len()))
+    let (lo, hi) = ui.edit_run(line, 0, line.len(), col)
+    e.anchor = .Some(Pos { line: line_idx, col: lo })
+    e.cursor = Pos { line: line_idx, col: hi }
+    e.desired_col = .None
+}
+
+pub fn EditorBuf.select_line_at(mut e: EditorBuf, line: u64) {
+    let line_idx = std.num.min(line, e.lines.len() - 1)
+    e.anchor = .Some(Pos { line: line_idx, col: 0 })
+    e.cursor = Pos { line: line_idx, col: e.lines[line_idx].len() }
+    e.desired_col = .None
+}
+
+pub fn EditorBuf.delete_word_back(mut e: EditorBuf) {
+    let (a, b) = e.ordered_selection() ?? (word_left_pos(e), e.cursor)
+    if a != b { replace_range(mut e, a, b, "") }
+}
+
+pub fn EditorBuf.delete_word_fwd(mut e: EditorBuf) {
+    let (a, b) = e.ordered_selection() ?? (e.cursor, word_right_pos(e))
+    if a != b { replace_range(mut e, a, b, "") }
+}
+
+pub fn EditorBuf.move_left(mut e: EditorBuf, extend: bool) {
+    if !extend {
+        if e.ordered_selection() is .Some((a, _)) {
+            e.set_cursor(a, false)
+            return
+        }
+    }
+    let target = left_pos(e)
+    e.set_cursor(target, extend)
+}
+
+pub fn EditorBuf.move_right(mut e: EditorBuf, extend: bool) {
+    if !extend {
+        if e.ordered_selection() is .Some((_, b)) {
+            e.set_cursor(b, false)
+            return
+        }
+    }
+    let target = right_pos(e)
+    e.set_cursor(target, extend)
+}
+
+priv fn move_vertical(mut e: EditorBuf, line: u64, extend: bool) {
+    let col = e.desired_col ?? e.cursor.col
+    e.set_cursor(Pos { line, col }, extend)
+    e.desired_col = .Some(col)
+}
+
+pub fn EditorBuf.move_up(mut e: EditorBuf, extend: bool) {
+    let line = if e.cursor.line > 0 { e.cursor.line - 1 } else { 0 }
+    move_vertical(mut e, line, extend)
+}
+
+pub fn EditorBuf.move_down(mut e: EditorBuf, extend: bool) {
+    let line = e.cursor.line + 1
+    move_vertical(mut e, line, extend)
+}
+
+pub fn EditorBuf.move_line_start(mut e: EditorBuf, extend: bool) {
+    e.set_cursor(Pos { line: e.cursor.line, col: 0 }, extend)
+}
+
+pub fn EditorBuf.move_line_end(mut e: EditorBuf, extend: bool) {
+    e.set_cursor(Pos { line: e.cursor.line, col: e.lines[e.cursor.line].len() }, extend)
+}
+
+priv fn changed(mut e: EditorBuf) {
+    e.rev += 1
+    e.dirty = true
+    e.desired_col = .None
+}
+
+priv fn record_edit(mut e: EditorBuf, move op: UndoOp, cursor: Pos) {
+    if e.undo_stack.len() == 128 { e.undo_stack.drop_front(1) }
+    e.changed_line = match op { .Line { line, .. } => .Some(line), .Full { .. } => .None }
+    e.undo_stack.push(op)
+    e.redo_stack.clear()
+    e.cursor = cursor
+    e.clear_selection()
+    changed(mut e)
+}
+
+priv fn replace_line(mut e: EditorBuf, line: u64, move next: str, cursor: Pos) {
+    if next == e.lines[line] {
+        e.set_cursor(cursor, false)
+        return
+    }
+    let text = std.mem.replace(mut e.lines[line], move next)
+    let op = UndoOp.Line { line, text, cursor: e.cursor, anchor: e.anchor }
+    record_edit(mut e, move op, cursor)
+}
+
+priv fn replace_range(mut e: EditorBuf, a: Pos, b: Pos, text: str) {
+    let prefix = e.lines[a.line][0..a.col]
+    let suffix = e.lines[b.line][b.col..e.lines[b.line].len()]
+    if a.line == b.line && !text.contains("\n") && !text.contains("\r") {
+        let next = "$prefix$text$suffix"
+        replace_line(mut e, a.line, move next, Pos { line: a.line, col: a.col + text.len() })
+        return
+    }
+    let parts = split_lines(text)
+    let last = parts.len() - 1
+    let lines = Vec.with_capacity<str>(e.lines.len() - (b.line - a.line) + last)
+    for i in 0..a.line { lines.push(e.lines[i].clone()) }
+    let col = parts[last].len()
+    if last == 0 {
+        col += a.col
+        lines.push("$prefix${parts[0]}$suffix")
+    } else {
+        lines.push("$prefix${parts[0]}")
+        for i in 1..last { lines.push(parts[i].clone()) }
+        lines.push("${parts[last]}$suffix")
+    }
+    for i in b.line + 1..e.lines.len() { lines.push(e.lines[i].clone()) }
+    let old = std.mem.replace(mut e.lines, move lines)
+    let op = UndoOp.Full { lines: old, cursor: e.cursor, anchor: e.anchor }
+    record_edit(mut e, move op, Pos { line: a.line + last, col })
+}
+
+pub fn EditorBuf.delete_selection(mut e: EditorBuf) {
+    if e.ordered_selection() is .Some((a, b)) { replace_range(mut e, a, b, "") }
+}
+
+pub fn EditorBuf.insert_text(mut e: EditorBuf, text: str) {
+    let (a, b) = e.ordered_selection() ?? (e.cursor, e.cursor)
+    replace_range(mut e, a, b, text)
+}
+
+priv fn ordered_list_prefix(s: str, i: u64) -> Option<(u64, u64)> {
+    let j = i
+    while j < s.len() && j < i + 9 && s.byte(j) >= '0' && s.byte(j) <= '9' { j += 1 }
+    if j == i || j + 1 >= s.len() || s.byte(j) != '.' || s.byte(j + 1) != ' ' { return .None }
+    let num = std.num.parse_u64(s[i..j]) ?? 0
+    .Some((num, j + 2))
+}
+
+pub fn EditorBuf.insert_newline(mut e: EditorBuf) {
+    let (a, b) = e.ordered_selection() ?? (e.cursor, e.cursor)
+    let s = e.lines[a.line]
+    let i = skip_spaces(s, 0)
+    if has_bullet(s, i) {
+        let task = task_marker(s, i).is_some()
+        let end = if task { i + 5 } else { i + 2 }
+        if a.col >= end {
+            if !e.has_selection() && skip_spaces(s, end) == s.len() {
+                replace_range(mut e, Pos { line: a.line, col: 0 }, Pos { line: a.line, col: s.len() }, "")
+                return
+            }
+            let check = if task { "[ ] " } else { "" }
+            let next = "\n${s[0..i + 2]}$check"
+            replace_range(mut e, a, b, next)
+            return
+        }
+    } else if ordered_list_prefix(s, i) is .Some((num, end)) && a.col >= end {
+        if !e.has_selection() && skip_spaces(s, end) == s.len() {
+            replace_range(mut e, Pos { line: a.line, col: 0 }, Pos { line: a.line, col: s.len() }, "")
+            return
+        }
+        replace_range(mut e, a, b, "\n${s[0..i]}${num + 1}. ")
+        return
+    } else if i + 1 < s.len() && s.byte(i) == '>' && s.byte(i + 1) == ' ' && a.col >= i + 2 {
+        if !e.has_selection() && skip_spaces(s, i + 2) == s.len() {
+            replace_range(mut e, Pos { line: a.line, col: 0 }, Pos { line: a.line, col: s.len() }, "")
+            return
+        }
+        replace_range(mut e, a, b, "\n${s[0..i]}> ")
+        return
+    }
+    replace_range(mut e, a, b, "\n")
+}
+
+pub fn EditorBuf.backspace(mut e: EditorBuf) {
+    let (a, b) = e.ordered_selection() ?? (left_pos(e), e.cursor)
+    if a != b { replace_range(mut e, a, b, "") }
+}
+
+pub fn EditorBuf.delete_fwd(mut e: EditorBuf) {
+    let (a, b) = e.ordered_selection() ?? (e.cursor, right_pos(e))
+    if a != b { replace_range(mut e, a, b, "") }
+}
+
+priv fn rewrite_line(mut e: EditorBuf, line: u64, move text: str) {
+    let pos = e.cursor
+    let old = e.lines[line]
+    if old == text { return }
+    if pos.line == line {
+        let prefix = 0u64
+        while prefix < old.len() && prefix < text.len() && old.byte(prefix) == text.byte(prefix) {
+            prefix += 1
+        }
+        if pos.col >= prefix {
+            let tail = old.len() - pos.col
+            let col = text.len() - std.num.min(tail, text.len() - prefix)
+            pos.col = text.floor_char_boundary(col)
+        }
+    }
+    replace_line(mut e, line, move text, pos)
+}
+
+pub fn EditorBuf.indent_line(mut e: EditorBuf) {
+    let line = e.cursor.line
+    let next = "  ${e.lines[line]}"
+    rewrite_line(mut e, line, move next)
+}
+
+pub fn EditorBuf.outdent_line(mut e: EditorBuf) {
+    let line = e.cursor.line
+    let s = e.lines[line]
+    let n = if s.starts_with("  ") { 2u64 } else if s.starts_with(" ") || s.starts_with("\t") { 1u64 } else { return }
+    let next = s[n..s.len()].clone()
+    rewrite_line(mut e, line, move next)
+}
+
+pub fn EditorBuf.toggle_task_at(mut e: EditorBuf, line: u64) {
+    if line >= e.lines.len() { return }
+    let next = toggle_task_line(e.lines[line])
+    rewrite_line(mut e, line, move next)
+}
+
+pub fn EditorBuf.set_time_block_at(mut e: EditorBuf, line: u64, range: TimeRange) {
+    if line >= e.lines.len() { return }
+    let next = set_time_block_line(e.lines[line], range)
+    rewrite_line(mut e, line, move next)
+}
+
+priv fn restore(mut e: EditorBuf, move op: UndoOp) -> UndoOp {
+    let current = e.cursor
+    let selection = e.anchor
+    changed(mut e)
+    e.changed_line = match op { .Line { line, .. } => .Some(line), .Full { .. } => .None }
+    match move op {
+        .Line { line, text, cursor, anchor } => {
+            e.cursor = cursor
+            e.anchor = anchor
+            let old = std.mem.replace(mut e.lines[line], move text)
+            .Line { line, text: old, cursor: current, anchor: selection }
+        }
+        .Full { lines, cursor, anchor } => {
+            e.cursor = cursor
+            e.anchor = anchor
+            let old = std.mem.replace(mut e.lines, move lines)
+            .Full { lines: old, cursor: current, anchor: selection }
+        }
+    }
+}
+
+pub fn EditorBuf.undo(mut e: EditorBuf) -> bool {
+    let .Some(op) = e.undo_stack.try_pop() else { return false }
+    let inverse = restore(mut e, move op)
+    e.redo_stack.push(inverse)
+    true
+}
+
+pub fn EditorBuf.redo(mut e: EditorBuf) -> bool {
+    let .Some(op) = e.redo_stack.try_pop() else { return false }
+    let inverse = restore(mut e, move op)
+    e.undo_stack.push(inverse)
+    true
+}
+
+/// Half-open line indices. Include partially visible rows at both edges.
+@budget(max_heap_allocs: 0)
+pub fn EditorBuf.visible_range(e: EditorBuf, scroll_y: f32, viewport_h: f32, line_h: f32) -> (u64, u64) {
+    if line_h <= 0.0 || viewport_h <= 0.0 { return (0, 0) }
+    let count = e.lines.len()
+    let top = std.num.max(scroll_y, 0.0)
+    if top >= count.to_f32() * line_h { return (count, count) }
+    let start = (top / line_h).to_u64()
+    let bottom = top + viewport_h
+    if bottom >= count.to_f32() * line_h { return (start, count) }
+    let end = (bottom / line_h).to_u64()
+    if end.to_f32() * line_h < bottom { end += 1 }
+    (start, end)
+}

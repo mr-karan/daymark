@@ -1,0 +1,408 @@
+namespace daymark
+
+pub const LINE_HEIGHT: f32 = 32.0
+
+priv fn affects_summary(p: ParsedLine) -> bool {
+    p.task.is_some() || p.time_range.is_some() || !p.tags.is_empty() ||
+        !p.mentions.is_empty() || !p.links.is_empty()
+}
+
+priv fn recompute_fences(mut st: AppState) {
+    st.is_fenced.clear()
+    let in_fence = false
+    for line in st.editor.lines {
+        if line.trim_start_view().starts_with("```") {
+            st.is_fenced.push(true)
+            in_fence = !in_fence
+        } else {
+            st.is_fenced.push(in_fence)
+        }
+    }
+}
+
+priv fn refresh_find(mut st: AppState) {
+    st.find_matches = find_all_matches(st.editor.lines.view_of(), st.find_query)
+    if st.find_idx >= st.find_matches.len() { st.find_idx = 0 }
+}
+
+priv fn refresh_link_popup(mut st: AppState) {
+    let line = st.editor.lines[st.editor.cursor.line]
+    if open_wikilink_at(line, st.editor.cursor.col) is .Some((start, q)) {
+        let items = link_candidates(st.notes.view_of(), q, 6)
+        if !items.is_empty() {
+            st.link_popup_open = true
+            st.link_popup_start = start
+            st.link_popup_query = q
+            st.link_popup_items = items
+            if st.link_popup_idx >= st.link_popup_items.len() { st.link_popup_idx = 0 }
+            return
+        }
+    }
+    st.link_popup_open = false
+    st.link_popup_items.clear()
+    st.link_popup_idx = 0
+}
+
+pub fn sync_derived(mut st: AppState) {
+    if st.parsed_rev == st.editor.rev { return }
+    let single = st.parsed_rev != std.u64.MAX && st.parsed_rev + 1 == st.editor.rev
+    st.parsed_rev = st.editor.rev
+    if single && st.editor.changed_line is .Some(i) {
+        let p = parse_line(st.editor.lines[i])
+        let old = st.parsed_lines[i]
+        let head_or_fence = p.heading_level > 0 || old.heading_level > 0 ||
+            st.editor.lines[i].trim_start_view().starts_with("```") ||
+            st.is_fenced.len() != st.editor.lines.len()
+        let update = affects_summary(p) || affects_summary(old)
+        st.parsed_lines[i] = move p
+        if st.find_open { refresh_find(mut st) }
+        if head_or_fence {
+            recompute_fences(mut st)
+            st.outline = outline_of(st.editor.lines.view_of())
+        }
+        if !update { return }
+    } else {
+        st.parsed_lines.clear()
+        for line in st.editor.lines { st.parsed_lines.push(parse_line(line)) }
+        recompute_fences(mut st)
+        st.outline = outline_of(st.editor.lines.view_of())
+        if st.find_open { refresh_find(mut st) }
+    }
+    let today = format_iso(st.today)
+    let b = SummaryBuilder {}
+    for i in 0..st.parsed_lines.len() { add_summary_line(mut b, st.parsed_lines[i], i, today) }
+    st.summary = b.summary
+    sync_timeline(mut st)
+}
+
+priv fn sync_timeline(mut st: AppState) {
+    st.placed_blocks = place_blocks(st.summary.time_blocks.view_of(), st.timeline_cfg)
+    if st.editor_mode == .Read {
+        for i in 0..st.placed_blocks.len() {
+            let line = st.placed_blocks[i].block.line_index
+            st.placed_blocks[i].block.title = read_caption(st.editor.lines[line], st.parsed_lines[line])
+        }
+    }
+}
+
+priv fn show_month(mut st: AppState, year: i32, month: u8) {
+    st.cal_year = year
+    st.cal_month = month
+    st.month_grid = month_grid(year, month, st.today)
+}
+
+priv fn select_day(mut st: AppState, d: DayDate) -> ReduceEffect {
+    st.selected_date = d
+    show_month(mut st, d.year, d.month)
+    .OpenNote(note_id(d))
+}
+
+priv fn apply_drag(mut st: AppState) {
+    let drag = st.timeline_drag
+    st.timeline_drag = .Idle
+    let .Some(range) = drag_preview(drag) else { return }
+    match drag {
+        .Idle => {}
+        .Creating { .. } => {
+            let line = st.editor.line_count() - 1
+            let col = st.editor.lines[line].len()
+            let prefix = if col == 0 { "" } else { "\n" }
+            let pos = Pos { line, col }
+            replace_range(mut st.editor, pos, pos, "${prefix}- [ ] ${format_time_range(range)} New block")
+        }
+        .Moving { line_index, .. } => st.editor.set_time_block_at(line_index, range)
+        .ResizingEnd { line_index, .. } => st.editor.set_time_block_at(line_index, range)
+    }
+}
+
+priv fn edit_key(mut e: EditorBuf, key: ui.KeyIn, shift: bool) {
+    match key {
+        .Enter => e.insert_newline()
+        .Space => e.insert_text(" ")
+        .Backspace => e.backspace()
+        .Delete => e.delete_fwd()
+        .Left => e.move_left(shift)
+        .Right => e.move_right(shift)
+        .Up => e.move_up(shift)
+        .Down => e.move_down(shift)
+        .Home => e.move_line_start(shift)
+        .End => e.move_line_end(shift)
+        .Tab => { if shift { e.outdent_line() } else { e.indent_line() } }
+        .Char { ch: 97 } => e.select_all()
+        .Char { ch: 122 } => { let _ = if shift { e.redo() } else { e.undo() } }
+        _ => {}
+    }
+}
+
+priv fn filter_notes(mut st: AppState, query: str) {
+    st.overlay = .Search
+    st.palette_selected = 0
+    st.palette_query = query.clone()
+    st.palette_results = search_docs(mut st.matcher, st.search_docs.view_of(), query, 8)
+}
+
+priv fn choose_note(mut st: AppState, i: u64) -> ReduceEffect {
+    if i >= st.palette_results.len() { return .None }
+    st.overlay = .Closed
+    .OpenNote(st.palette_results[i].id.clone())
+}
+
+priv fn select_revision(mut st: AppState, i: u64) {
+    if i >= st.revisions.len() { return }
+    st.selected_rev_idx = i
+    let current = st.editor.to_text()
+    st.can_restore = current != st.revisions[i].body
+    let before = if st.can_restore { st.revisions[i].body } else if i + 1 < st.revisions.len() { st.revisions[i + 1].body } else { "" }
+    st.rev_diff_text = diff_revisions(before, current)
+}
+
+priv fn follow_caret(mut st: AppState) {
+    let y = st.editor.cursor.line.to_f32() * LINE_HEIGHT
+    st.editor_scroll_y = std.num.max(0.0, std.num.max(y + LINE_HEIGHT - st.viewport_h, std.num.min(y, st.editor_scroll_y)))
+}
+
+priv fn jump_to_line(mut st: AppState, line: u64) {
+    let idx = std.num.min(line, st.editor.line_count() - 1)
+    st.editor.set_cursor(Pos { line: idx, col: 0 }, false)
+    st.editor_scroll_y = std.num.max(0.0, idx.to_f32() * LINE_HEIGHT - 2.0 * LINE_HEIGHT)
+    st.reader_scroll_line = .Some(idx)
+}
+
+priv fn step_find(mut st: AppState, delta: i64) {
+    if st.find_matches.is_empty() { return }
+    let n = st.find_matches.len().to_i64()
+    let next = ((st.find_idx.to_i64() + delta) % n + n) % n
+    st.find_idx = next.to_u64()
+    let m = st.find_matches[st.find_idx]
+    st.editor.set_cursor(Pos { line: m.line, col: m.start }, false)
+    st.editor.set_cursor(Pos { line: m.line, col: m.end }, true)
+    follow_caret(mut st)
+    st.reader_scroll_line = .Some(m.line)
+}
+
+priv fn accept_link(mut st: AppState, idx: u64) {
+    if idx >= st.link_popup_items.len() { st.link_popup_open = false; return }
+    let title = st.link_popup_items[idx].title.clone()
+    let line = st.editor.cursor.line
+    let col = st.editor.cursor.col
+    replace_range(mut st.editor, Pos { line, col: st.link_popup_start }, Pos { line, col }, "[[$title]]")
+    st.link_popup_open = false
+    st.link_popup_items.clear()
+}
+
+priv fn set_editor_mode(mut st: AppState, mode: EditorMode) -> ReduceEffect {
+    if st.editor_mode == mode { return .None }
+    st.editor_mode = mode
+    st.prefs_dirty = true
+    st.link_popup_open = false
+    sync_timeline(mut st)
+    if mode == .Read {
+        st.timeline_drag = .Idle
+        st.editor_selecting = false
+        if st.dirty_since_save { return .SaveActive }
+    }
+    .None
+}
+
+priv fn navigate_link(mut st: AppState, raw: str) -> ReduceEffect {
+    let (target, heading, block) = parse_link_spec(raw)
+    if target.is_empty() {
+        let dest: Option<u64> = if heading is .Some(h) { heading_line(st.editor.lines.view_of(), h) }
+            else if block is .Some(b) { block_line(st.editor.lines.view_of(), b) }
+            else { Option.None }
+        if dest is .Some(line) { jump_to_line(mut st, line) }
+        return .None
+    }
+    if resolve_link_target(target, st.notes.view_of()) is .Some(id) {
+        if heading is .Some(h) {
+            for doc in st.search_docs {
+                if doc.id == id {
+                    let lines = split_lines(doc.body)
+                    st.pending_jump_line = heading_line(lines.view_of(), h)
+                    break
+                }
+            }
+        } else if block is .Some(b) {
+            for doc in st.search_docs {
+                if doc.id == id {
+                    let lines = split_lines(doc.body)
+                    st.pending_jump_line = block_line(lines.view_of(), b)
+                    break
+                }
+            }
+        }
+        return .OpenNote(id)
+    }
+    filter_notes(mut st, target)
+    .None
+}
+
+pub fn reduce(mut st: AppState, move msg: Msg) -> ReduceEffect {
+    if st.editor_mode == .Read {
+        if msg is .Input(_) | .Copy | .Cut | .Paste | .Cursor(_, _) | .EditorDown(_, _) |
+            .SelectWord(_) | .SelectLine(_) | .EditorDrag(_) | .EditorUp | .Toggle(_) |
+            .Drag(_) | .FinishDrag(_) | .Drop | .Restore | .AcceptLink(_) |
+            .WordMove(_, _) | .WordDelete(_) | .DocEdge(_, _) | .PageMove(_, _) { return .None }
+        if msg is .Edit(_, _) && st.overlay != .Search { return .None }
+    }
+    st.ui_rev += 1
+    let before = st.editor.rev
+    let effect: ReduceEffect = .None
+    match move msg {
+        .ToggleReadMode => {
+            if st.main_view != .Editor { return .None }
+            let mode: EditorMode = if st.editor_mode == .Edit { .Read } else { .Edit }
+            return set_editor_mode(mut st, mode)
+        }
+        .SetEditorMode(mode) => return set_editor_mode(mut st, mode)
+        .ToggleLivePreview => { st.live_preview = !st.live_preview; st.prefs_dirty = true }
+        .BrowseRef(name) => {
+            st.person = move name
+            st.main_view = .People
+            st.overlay = .Closed
+            if st.dirty_since_save { return .SaveActive }
+        }
+        .Day(d) => return select_day(mut st, d)
+        .Offset(n) => return select_day(mut st, add_days(st.selected_date, n))
+        .Month(next) => {
+            let (y, m) = if next { next_month(st.cal_year, st.cal_month) } else { prev_month(st.cal_year, st.cal_month) }
+            show_month(mut st, y, m)
+        }
+        .Open(id) => return .OpenNote(move id)
+        .NewNote => return .CreateNewNote
+        .Copy => if st.overlay == .Closed && st.editor.has_selection() { return .CopyClipboard(st.editor.selected_text()) }
+        .Cut => if st.overlay == .Closed && st.editor.has_selection() {
+            effect = .CopyClipboard(st.editor.selected_text())
+            st.editor.delete_selection()
+        }
+        .Paste => if st.overlay == .Closed { return .PasteClipboard }
+        .Input(text) => if st.overlay == .Closed {
+            st.editor.insert_text(text)
+            refresh_link_popup(mut st)
+        }
+        .Edit(key, shift) => {
+            if st.overlay == .Search {
+                if key == .Up && st.palette_selected > 0 { st.palette_selected -= 1 }
+                if key == .Down && st.palette_selected + 1 < st.palette_results.len() { st.palette_selected += 1 }
+                if key == .Enter { return choose_note(mut st, st.palette_selected) }
+            } else if st.link_popup_open && key is .Up | .Down | .Enter | .Tab {
+                if key == .Up && st.link_popup_idx > 0 { st.link_popup_idx -= 1 }
+                else if key == .Down && st.link_popup_idx + 1 < st.link_popup_items.len() { st.link_popup_idx += 1 }
+                else { accept_link(mut st, st.link_popup_idx) }
+            } else if st.overlay == .Closed {
+                edit_key(mut st.editor, key, shift)
+                follow_caret(mut st)
+                refresh_link_popup(mut st)
+            }
+        }
+        .WordMove(right, extend) => {
+            if right { st.editor.move_word_right(extend) } else { st.editor.move_word_left(extend) }
+            follow_caret(mut st)
+        }
+        .WordDelete(fwd) => if fwd { st.editor.delete_word_fwd() } else { st.editor.delete_word_back() }
+        .DocEdge(end, extend) => {
+            if end { st.editor.move_doc_end(extend) } else { st.editor.move_doc_start(extend) }
+            follow_caret(mut st)
+        }
+        .PageMove(delta, extend) => { st.editor.move_page(delta, extend); follow_caret(mut st) }
+        .Cursor(pos, extend) => { st.editor.set_cursor(pos, extend); refresh_link_popup(mut st) }
+        .EditorDown(pos, extend) => {
+            st.editor.set_cursor(pos, extend)
+            st.editor_selecting = true
+            refresh_link_popup(mut st)
+        }
+        .SelectWord(pos) => { st.editor.select_word_at(pos); st.editor_selecting = true }
+        .SelectLine(line) => { st.editor.select_line_at(line); st.editor_selecting = true }
+        .EditorDrag(pos) => { st.editor.set_cursor(pos, true); follow_caret(mut st) }
+        .EditorUp => st.editor_selecting = false
+        .Toggle(i) => st.editor.toggle_task_at(i)
+        .Link(name) => return navigate_link(mut st, name)
+        .AcceptLink(i) => accept_link(mut st, i)
+        .CloseLinkPopup => st.link_popup_open = false
+        .Scroll(dy, height) => {
+            st.viewport_h = height
+            let bottom = st.editor.line_count().to_f32() * LINE_HEIGHT - height
+            st.editor_scroll_y = std.num.max(0.0, std.num.min(bottom, st.editor_scroll_y + dy))
+        }
+        .SetScroll(y) => {
+            let bottom = st.editor.line_count().to_f32() * LINE_HEIGHT - st.viewport_h
+            st.editor_scroll_y = std.num.max(0.0, std.num.min(bottom, y))
+        }
+        .Drag(drag) => st.timeline_drag = drag
+        .FinishDrag(drag) => { st.timeline_drag = drag; apply_drag(mut st) }
+        .Drop => apply_drag(mut st)
+        .Palette => filter_notes(mut st, "")
+        .Query(q) => filter_notes(mut st, q)
+        .Choose(i) => return choose_note(mut st, i)
+        .OpenFind => { st.find_open = true; refresh_find(mut st) }
+        .FindQuery(q) => { st.find_query = move q; st.find_idx = 0; refresh_find(mut st) }
+        .FindStep(delta) => step_find(mut st, delta)
+        .CloseFind => { st.find_open = false; st.find_matches.clear(); st.find_idx = 0 }
+        .OpenRename => { st.rename_text = st.active_note_id.clone(); st.overlay = .Rename }
+        .RenameText(text) => st.rename_text = move text
+        .SubmitRename => {
+            let target = st.rename_text.trim()
+            if !target.is_empty() { return .RenameNote(target) }
+        }
+        .JumpLine(line) => jump_to_line(mut st, line)
+        .SetRailTab(tab) => st.rail_tab = tab
+        .NavBack => {
+            if st.nav_back.try_pop() is .Some((id, line)) {
+                st.nav_forward.push((st.active_note_id.clone(), st.editor.cursor.line))
+                st.pending_jump_line = .Some(line)
+                st.nav_skip_record = true
+                return .OpenNote(id)
+            }
+        }
+        .NavForward => {
+            if st.nav_forward.try_pop() is .Some((id, line)) {
+                st.nav_back.push((st.active_note_id.clone(), st.editor.cursor.line))
+                st.pending_jump_line = .Some(line)
+                st.nav_skip_record = true
+                return .OpenNote(id)
+            }
+        }
+        .History => return .LoadRevisions
+        .Revision(i) => select_revision(mut st, i)
+        .Restore => {
+            if st.can_restore && st.selected_rev_idx < st.revisions.len() {
+                st.editor.select_all()
+                st.editor.insert_text(st.revisions[st.selected_rev_idx].body)
+                st.overlay = .Closed
+                effect = .SaveActive
+            }
+        }
+        .Dismiss => {
+            if st.link_popup_open { st.link_popup_open = false }
+            else if st.find_open && st.overlay == .Closed { st.find_open = false; st.find_matches.clear() }
+            st.overlay = .Closed
+            st.timeline_drag = .Idle
+        }
+        .View(target) => { st.main_view = target; st.overlay = .Closed; if st.dirty_since_save { return .SaveActive } }
+        .Filter(f) => st.task_filter = f
+        .Person(name) => st.person = move name
+        .Task(id, line, edit) => return .Task(move id, line, move edit)
+        .Themes => st.overlay = .Themes
+        .Capture => { st.capture_text = ""; st.overlay = .Capture }
+        .CaptureText(text) => st.capture_text = move text
+        .SubmitCapture => { let text = st.capture_text.trim(); if !text.is_empty() { return .Capture(text) } }
+        .Theme => st.theme_idx = if st.themes[st.theme_idx].dark { 1 } else { 0 }
+        .ApplyTheme(i) => if i < st.themes.len() { st.theme_idx = i; st.overlay = .Closed }
+        .Sidebar => { st.sidebar_open = !st.sidebar_open; st.prefs_dirty = true }
+        .SidebarResize(kind, dx) => {
+            if kind is .Start { st.sidebar_drag_base = st.sidebar_w }
+            st.sidebar_w = std.num.max(170.0, std.num.min(380.0, st.sidebar_drag_base + dx))
+            if kind is .End { st.prefs_dirty = true }
+        }
+        .Save => return .SaveActive
+        .Export => return .ExportMd
+        .Backup => return .BackupDb
+        .Quit => return .Quit
+    }
+    if st.editor.rev != before {
+        st.dirty_since_save = true
+        sync_derived(mut st)
+        follow_caret(mut st)
+    }
+    effect
+}

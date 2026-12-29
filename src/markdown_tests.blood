@@ -1,0 +1,113 @@
+namespace daymark
+
+test "headings and checkboxes are distinct from inline marks" {
+    assert(parse_line("# Today").heading_level == 1)
+    let p = parse_line("  ###### Deep #work")
+    assert(p.spans[0] == InlineSpan { kind: .Plain, start: 0, end: 2 })
+    assert(p.heading_level == 6 && p.title == "Deep #work")
+    assert(parse_line("####### Too deep").heading_level == 0)
+    assert(parse_line("#work").heading_level == 0)
+    assert(parse_line("- [x] ok").task == .Some(.Done))
+    assert(parse_line("- [X] ok").task == .Some(.Done))
+    assert(parse_line("- [-] no").task == .Some(.Cancelled))
+    assert(parse_line("- [>] later").task == .Some(.Scheduled))
+    assert(parse_line("* [ ] todo").task == .Some(.Open))
+    assert(parse_line("- [!] wrong").task.is_none())
+    assert(parse_line("! low").priority == .Low)
+    assert(parse_line("!! med").priority == .Med)
+    assert(parse_line("wow!").priority == .None)
+    assert(parse_line("!!!! too many").priority == .None)
+    let broken = parse_line("[[unclosed [[and #work")
+    assert(broken.links.is_empty() && broken.tags[0] == "work")
+}
+
+test "UTF-8 spans identify whole tokens and exclude inline code" {
+    let s = "- [ ] 09:05-10:00 !!! 🌻 café #काम @Zoë [[नोट|alias]] >2024-02-29 `#no @me [[bad]] >2020-01-01`"
+    let p = parse_line(s)
+    assert(p.priority == .High)
+    assert(p.time_range == .Some(TimeRange { start_min: 545, end_min: 600 }))
+    assert(p.title.starts_with("🌻 café"))
+    assert(p.tags.len() == 1 && p.tags[0] == "काम")
+    assert(p.mentions.len() == 1 && p.mentions[0] == "Zoë")
+    assert(p.links.len() == 1 && p.links[0] == "नोट")
+    assert(p.date_refs.len() == 1 && p.date_refs[0] == "2024-02-29")
+    let offset = 0u64
+    for span in p.spans {
+        assert(span.start == offset && span.end > span.start)
+        assert(s.is_char_boundary(span.start) && s.is_char_boundary(span.end))
+        if span.kind == .Tag { assert(s[span.start..span.end] == "#काम") }
+        offset = span.end
+    }
+    assert(offset == s.len())
+    let code = parse_line("`!!! 00:00-12:00` [[other note]] mail@example.com")
+    assert(code.priority == .None && code.time_range.is_none() && code.mentions.is_empty())
+    assert(code.links[0] == "other note")
+    assert(parse_line(">123456789🌻 >2023-02-29").date_refs.is_empty())
+}
+
+test "time blocks require a strictly increasing range within the day" {
+    let midnight = TimeRange { start_min: 0, end_min: 1440 }
+    assert(format_time_range(midnight) == "00:00-24:00")
+    assert(parse_line("00:00-24:00").time_range == .Some(midnight))
+    for s in ["00:00-00:00", "01:60-02:00", "13:00-12:59", "12:00-24:01", "1:00-02:00", "02:00-03:000"] {
+        assert(parse_line(s).time_range.is_none())
+    }
+}
+
+test "line rewrites preserve indentation, bullets and unrelated tokens" {
+    assert(toggle_task_line("  * [ ] café") == "  * [x] café")
+    assert(toggle_task_line("- [X] 🌻") == "- [ ] 🌻")
+    assert(toggle_task_line("- plain") == "- [ ] plain")
+    assert(toggle_task_line("  text") == "  - [ ] text")
+    let r = TimeRange { start_min: 315, end_min: 420 }
+    assert(set_time_block_line("- [x] meet", r) == "- [x] 05:15-07:00 meet")
+    assert(set_time_block_line("`10:00-12:00` 09:00-09:15 café", r) == "`10:00-12:00` 05:15-07:00 café")
+    assert(set_time_block_line("", r) == "05:15-07:00")
+}
+
+test "summary counts overdue tasks once and preserves first-seen metadata order" {
+    let lines: Vec<str> = [
+        "- [ ] >2023-01-01 >2024-02-14 #α #β [[A]] @one",
+        "- [>] 08:00-09:00 later >2024-02-15 #α @one [[A|alias]]",
+        "- [X] >2023-01-01 done",
+        "- [-] >2023-01-01 dropped",
+        "10:00-11:00 coffee"
+    ]
+    let s = extract_summary(lines.view_of(), "2024-02-15")
+    assert(s.open_tasks == 2 && s.done_tasks == 1 && s.overdue_tasks == 1)
+    assert(s.tags.len() == 2 && s.tags[0] == "α" && s.tags[1] == "β")
+    assert(s.links.len() == 1 && s.mentions.len() == 1)
+    assert(s.time_blocks.len() == 2 && s.time_blocks[0].line_index == 1)
+    assert(s.time_blocks[0].status == .Scheduled && s.time_blocks[1].title == "coffee")
+}
+
+test "summary skips prose without allocating and matches a full parse of every line" {
+    let lines: Vec<str> = [
+        "Field note 501 from the river", "# Today", "## Plans for 2026", "  indented prose at 10:30",
+        "wow! a-b_c 12:00 to 13", "@ # [ [x] ]] `code`", "",
+        "mail@example.com #", "#tag", "see @maya", "[[Field Notes]]", "[[unclosed #late", "09:00-10:00 walk",
+        "x09:00-10:00", "`#no @me [[bad]] 09:00-10:00`", "- [ ] task", "  * [x] done >2020-01-01",
+        "- [>] later >2020-01-01 #tag", "- [!] wrong", "a#b c@d", "23:00-24:00", "1 2 0 00:00-00:00",
+        "# Heading #काम @Zoë [[नोट|alias]] [[Field Notes]]"
+    ]
+    let today = "2024-02-15"
+    let all = SummaryBuilder {}
+    for i in 0..lines.len() {
+        add_summary_line(mut all, parse_line(lines[i]), i, today)
+        let one = SummaryBuilder {}
+        add_summary_line(mut one, parse_line(lines[i]), 0, today)
+        let got = extract_summary(lines.view_of()[i..i + 1], today)
+        assert(std.json.encode<NoteSummary>(got) == std.json.encode<NoteSummary>(one.summary))
+    }
+    let whole = extract_summary(lines.view_of(), today)
+    assert(std.json.encode<NoteSummary>(whole) == std.json.encode<NoteSummary>(all.summary))
+    assert(whole.open_tasks == 2 && whole.done_tasks == 1 && whole.overdue_tasks == 1 && whole.time_blocks.len() == 2)
+    let prose = lines.view_of()[0..7]
+    let before = std.perf.heap_allocs()
+    let none = extract_summary(prose[0..0], today)
+    let idle = std.perf.heap_allocs() - before
+    let start = std.perf.heap_allocs()
+    let quiet = extract_summary(prose, today)
+    assert(std.perf.heap_allocs() - start == idle)
+    assert(none.time_blocks.is_empty() && quiet.open_tasks == 0 && quiet.tags.is_empty() && quiet.links.is_empty())
+}

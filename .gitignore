@@ -1,0 +1,7 @@
+.blood/
+.build/
+.toolchain/
+.audit/
+.wt-*/
+pkg/
+out/

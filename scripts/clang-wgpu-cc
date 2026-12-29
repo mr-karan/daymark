@@ -1,0 +1,13 @@
+#!/usr/bin/env bash
+set -euo pipefail
+# Keep linker flags off compile-only commands, including Blood's toolchain probes.
+flags=()
+case " $* " in
+  *" -c "*|*" -E "*|*" -S "*) ;;
+  *)
+    if [[ ${DAYMARK_TEST_LINK:-0} == 1 ]]; then flags+=("-Wl,-rpath,$WGPU_DIR/lib"); fi
+    flags+=(-L"$WGPU_DIR/lib" '-Wl,-rpath,$ORIGIN/../lib' -fuse-ld=lld-19) ;;
+esac
+exec clang-19 -DUI_LINUX_HAS_WGPU=1 -I"$WGPU_DIR/include" \
+  -I/usr/include/dbus-1.0 -I"/usr/lib/$(uname -m)-linux-gnu/dbus-1.0/include" \
+  "${flags[@]}" "$@"

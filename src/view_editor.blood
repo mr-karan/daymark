@@ -1,0 +1,373 @@
+namespace daymark
+
+priv fn mode_segment(mut v: ui.View<Msg>, p: DaymarkPalette, label: str, mode: EditorMode, active: bool) {
+    let bg = if active { p.accent_soft } else { p.surface_alt }
+    let ink = if active { p.accent } else { p.text_muted }
+    v.row(label, ui.Box {
+        w: .Fixed(54.0), h: .Fixed(26.0), align: .Center, justify: .Center,
+        style: v.style(ui.Style { bg: .Some(bg), radius: 6.0 })
+    }) { mut v =>
+        v.text("label", label, label_style(mut v, ink, 12.0, ui.FACE_SEMIBOLD))
+    }
+    v.on_click(.SetEditorMode(mode))
+}
+
+priv fn editor_header(st: AppState, mut v: ui.View<Msg>, p: DaymarkPalette) {
+    let d = st.selected_date
+    let daily = st.active_note_kind == "daily"
+    let title = if daily { "${weekday_name(d)}, ${month_name(d.month)} ${d.day}" } else { st.active_note_title.clone() }
+    v.col("header", ui.Box { gap: 14.0, pad: ui.Insets { top: 8.0, bottom: 20.0 } }) { mut v =>
+        v.row("title", ui.Box { align: .Center, gap: 10.0 }) { mut v =>
+            v.text_box("name", title, .Fill, .Fixed(40.0), label_style(mut v, p.heading, 29.0, ui.FACE_SEMIBOLD))
+            action(mut v, p, "rename", "Rename", .OpenRename)
+            action(mut v, p, "history", "Revisions", .History)
+            v.row("mode", ui.Box {
+                w: .Hug, pad: ui.Insets.all(2.0), style: v.style(ui.Style { bg: .Some(p.surface_alt), radius: 8.0 })
+            }) { mut v =>
+                mode_segment(mut v, p, "Edit", .Edit, st.editor_mode == .Edit)
+                mode_segment(mut v, p, "Read", .Read, st.editor_mode == .Read)
+            }
+        }
+        v.row("stats", ui.Box { align: .Center, gap: 8.0 }) { mut v =>
+            if daily { chip(mut v, "week", "Week ${iso_week(d).week}", p.surface_alt, p.text_muted) }
+            chip(mut v, "tasks", "${st.summary.open_tasks} open   ·   ${st.summary.done_tasks} done", p.accent_soft, p.accent)
+            v.space()
+            if st.editor_mode == .Read {
+                chip(mut v, "readonly", "Read-only", p.surface_alt, p.text_muted)
+            } else {
+                v.text("saved", if st.dirty_since_save { "Unsaved" } else { "Saved locally" }, label_style(mut v, p.text_muted, 12.0, ui.FACE_REGULAR))
+                v.on_click(.Save)
+            }
+        }
+    }
+}
+
+priv fn span_font(p: ParsedLine, kind: SpanKind) -> ui.Font {
+    match kind {
+        .Heading => ui.Font.sized(if p.heading_level == 1 { 20.0 } else { 17.0 }, ui.FACE_SEMIBOLD)
+        .TimeBlock | .Code | .Checkbox => ui.Font.sized(13.0, ui.FACE_MONO)
+        _ => ui.Font.sized(15.0, ui.FACE_REGULAR)
+    }
+}
+
+priv fn span_ink(p: DaymarkPalette, line: ParsedLine, kind: SpanKind) -> ui.Color {
+    match kind {
+        .Heading => p.heading
+        .Checkbox => if line.task == .Some(.Done) { p.success } else { p.task_open }
+        .TimeBlock => p.time_block
+        .Tag => p.tag
+        .Mention => p.mention
+        .WikiLink => p.wikilink
+        .DateRef => p.accent
+        .Priority => p.danger
+        .Muted => p.text_subtle
+        .Code => p.text_muted
+        .Plain => if line.task == .Some(.Done) { p.task_done } else { p.text }
+    }
+}
+
+priv fn token_pad(kind: SpanKind) -> f32 {
+    if kind is .TimeBlock | .Code { 4.0 } else { 0.0 }
+}
+
+priv fn prefix_x(mut v: ui.View<Msg>, text: str, parsed: ParsedLine, col: u64) -> f32 {
+    let x = 0.0
+    for span in parsed.spans {
+        if span.start >= col { break }
+        let pad = token_pad(span.kind)
+        x += if col >= span.end { 2.0 * pad } else { pad }
+        x += v.measure_bytes(text[span.start..std.num.min(span.end, col)], span_font(parsed, span.kind))
+    }
+    x
+}
+
+priv fn first_visible_col(st: AppState, mut v: ui.View<Msg>, line: u64) -> u64 {
+    if line != st.editor.cursor.line { return 0 }
+    let text = st.editor.lines[line]
+    let parsed = st.parsed_lines[line]
+    let col = st.editor.cursor.col
+    let edge = prefix_x(mut v, text, parsed, col) - std.num.max(1.0, st.viewport_w - 30.0)
+    if edge <= 0.0 { return 0 }
+    let lo = 0u64
+    let hi = col
+    while lo < hi {
+        let mid = text.floor_char_boundary(lo + (hi - lo) / 2)
+        if prefix_x(mut v, text, parsed, mid) < edge {
+            lo = mid + 1
+            while !text.is_char_boundary(lo) { lo += 1 }
+        } else { hi = mid }
+    }
+    lo
+}
+
+priv fn line_live(st: AppState, line: u64) -> bool {
+    st.live_preview && line != st.editor.cursor.line && line < st.is_fenced.len() && !st.is_fenced[line]
+}
+
+priv fn raw_pos_at(st: AppState, mut v: ui.View<Msg>, line: u64, x: f32) -> Pos {
+    let text = st.editor.lines[line]
+    let parsed = st.parsed_lines[line]
+    let offset = first_visible_col(st, mut v, line)
+    let left = 10.0 - prefix_x(mut v, text, parsed, offset)
+    for span in parsed.spans {
+        let font = span_font(parsed, span.kind)
+        let pad = token_pad(span.kind)
+        left += pad
+        let w = v.measure_bytes(text[span.start..span.end], font)
+        if x < left + w {
+            let col = span.start
+            let last = 0.0
+            while col < span.end {
+                let next = col + 1
+                while !text.is_char_boundary(next) { next += 1 }
+                let width = v.measure_bytes(text[span.start..next], font)
+                if x < left + (last + width) / 2.0 { break }
+                last = width
+                col = next
+            }
+            return Pos { line, col }
+        }
+        left += w + pad
+    }
+    Pos { line, col: text.len() }
+}
+
+priv fn editor_hit(st: AppState, mut v: ui.View<Msg>, x: f32, y: f32, shift: bool, clicks: u32) -> Msg {
+    let line = std.num.min(st.editor.line_count() - 1, ((st.editor_scroll_y + std.num.max(y, 0.0)) / LINE_HEIGHT).to_u64())
+    if clicks >= 3 { return .SelectLine(line) }
+    if clicks == 2 {
+        let pos = if line_live(st, line) {
+            match live_hit(mut v, line, st.editor.lines[line], st.parsed_lines[line], x, true) {
+                .EditorDown(p, _) => p
+                _ => raw_pos_at(st, mut v, line, x)
+            }
+        } else { raw_pos_at(st, mut v, line, x) }
+        return .SelectWord(pos)
+    }
+    if line_live(st, line) {
+        return live_hit(mut v, line, st.editor.lines[line], st.parsed_lines[line], x, shift)
+    }
+    let text = st.editor.lines[line]
+    let parsed = st.parsed_lines[line]
+    let offset = first_visible_col(st, mut v, line)
+    let left = 10.0 - prefix_x(mut v, text, parsed, offset)
+    let link = 0u64
+    for span in parsed.spans {
+        let font = span_font(parsed, span.kind)
+        let pad = token_pad(span.kind)
+        left += pad
+        let w = v.measure_bytes(text[span.start..span.end], font)
+        if x < left + w {
+            if x >= left && !shift {
+                if span.kind == .Checkbox { return .Toggle(line) }
+                if span.kind == .WikiLink { return .Link(parsed.links[link].clone()) }
+            }
+            return .EditorDown(raw_pos_at(st, mut v, line, x), shift)
+        }
+        if span.kind == .WikiLink { link += 1 }
+        left += w + pad
+    }
+    .EditorDown(Pos { line, col: text.len() }, shift)
+}
+
+priv fn highlight(mut v: ui.View<Msg>, key: str, x: f32, width: f32, color: ui.Color) {
+    v.row(key, ui.Box { h: .Fill, align: .Center, pad: ui.Insets { left: x } }) { mut v =>
+        v.rect("bar", ui.Box { w: .Fixed(width), h: .Fixed(23.0), style: v.style(ui.Style { bg: .Some(color) }) })
+    }
+}
+
+priv fn editor_line(st: AppState, mut v: ui.View<Msg>, p: DaymarkPalette, i: u64) {
+    if line_live(st, i) { draw_live_line(st, mut v, p, i); return }
+    let parsed = st.parsed_lines[i]
+    let text = st.editor.lines[i]
+    let active = st.editor.cursor.line == i
+    let offset = first_visible_col(st, mut v, i)
+    let skip = prefix_x(mut v, text, parsed, offset)
+    let bg = if active { p.surface_alt } else { p.bg }
+    v.stack_ix(i, ui.Box {
+        h: .Fixed(LINE_HEIGHT), pad: ui.Insets.xy(10.0, 0.0),
+        style: v.style(ui.Style { bg: .Some(bg), radius: 6.0, clip_children: true })
+    }) { mut v =>
+        if st.find_open {
+            for m in st.find_matches {
+                if m.line != i { continue }
+                let mx = std.num.max(0.0, prefix_x(mut v, text, parsed, m.start) - skip)
+                let mw = std.num.max(3.0, prefix_x(mut v, text, parsed, m.end) - skip - mx)
+                highlight(mut v, "fm${m.start}", mx, mw, p.now_line.with_alpha(0.32))
+            }
+        }
+        if st.editor.ordered_selection() is .Some((a, b)) && i >= a.line && i <= b.line {
+            let start = if i == a.line { a.col } else { 0u64 }
+            let end = if i == b.line { b.col } else { text.len() }
+            let x = std.num.max(0.0, prefix_x(mut v, text, parsed, start) - skip)
+            let width = prefix_x(mut v, text, parsed, end) - skip - x
+            if width >= 0.0 { highlight(mut v, "selection", x, std.num.max(3.0, width), p.selection_bg) }
+        }
+        v.row("spans", ui.Box { h: .Fill, align: .Center }) { mut v =>
+            for span in parsed.spans {
+                if span.end <= offset { continue }
+                let part = text[std.num.max(offset, span.start)..span.end]
+                let font = span_font(parsed, span.kind)
+                let width = v.measure_text(part, font)
+                let style = ui.Style { font, color: .Some(span_ink(p, parsed, span.kind)), radius: 4.0 }
+                if span.kind == .TimeBlock { style.bg = .Some(p.time_block_bg) }
+                if span.kind == .Code { style.bg = .Some(p.code_bg) }
+                let pad = token_pad(span.kind)
+                if pad > 0.0 {
+                    v.row_at("pill", span.start, ui.Box {
+                        w: .Fixed(width + 2.0 * pad), h: .Fixed(21.0), align: .Center,
+                        pad: ui.Insets.xy(pad, 0.0), style: v.style(style)
+                    }) { mut v =>
+                        v.text("value", part, v.style(style))
+                    }
+                } else {
+                    v.text_box("s${span.start}", part, .Fixed(width), .Fixed(24.0), v.style(style))
+                }
+            }
+        }
+        if active && st.overlay == .Closed {
+            let x = prefix_x(mut v, text, parsed, st.editor.cursor.col)
+            highlight(mut v, "caret", x - skip, 2.0, p.caret)
+        }
+    }
+}
+
+priv fn draw_link_popup(st: AppState, mut v: ui.View<Msg>, p: DaymarkPalette) {
+    let style = v.style(ui.Style { bg: .Some(p.surface), border: .Some(p.accent), border_w: 1.0, radius: 10.0 })
+    v.col("link_popup", ui.Box { pad: ui.Insets.all(6.0), gap: 2.0, style }) { mut v =>
+        for i in 0..st.link_popup_items.len() {
+            let item = st.link_popup_items[i]
+            let bg = if i == st.link_popup_idx { p.accent_soft } else { p.surface }
+            v.row_ix(i, ui.Box {
+                h: .Fixed(30.0), pad: ui.Insets.xy(8.0, 0.0), align: .Center,
+                style: v.style(ui.Style { bg: .Some(bg), hover_bg: .Some(p.surface_alt), radius: 6.0 })
+            }) { mut v =>
+                v.text_box("title", item.title, .Fill, .Fixed(18.0), label_style(mut v, p.heading, 13.0, ui.FACE_MEDIUM))
+                chip(mut v, "kind", item.kind, p.surface_alt, p.text_muted)
+            }
+            v.on_click(.AcceptLink(i))
+        }
+    }
+}
+
+priv fn editor_scrollbar(st: AppState, mut v: ui.View<Msg>, p: DaymarkPalette) {
+    let total = st.editor.line_count().to_f32() * LINE_HEIGHT
+    if total <= st.viewport_h || st.viewport_h <= 0.0 { return }
+    let track_h = st.viewport_h
+    let ratio = st.viewport_h / total
+    let thumb_h = std.num.max(28.0, track_h * ratio)
+    let max_y = std.num.max(1.0, total - track_h)
+    let thumb_top = (st.editor_scroll_y / max_y) * std.num.max(0.0, track_h - thumb_h)
+    v.col("scrollbar", ui.Box { w: .Fixed(10.0), h: .Fill, pad: ui.Insets { top: thumb_top } }) { mut v =>
+        v.rect("thumb", ui.Box {
+            w: .Fixed(6.0), h: .Fixed(thumb_h),
+            style: v.style(ui.Style { bg: .Some(p.text_subtle.with_alpha(0.45)), radius: 3.0 })
+        })
+    }
+    v.on_drag { ev =>
+        let h = std.num.max(1.0, ev.rect.h - thumb_h)
+        let frac = std.num.max(0.0, std.num.min(1.0, (ev.y - ev.rect.y - thumb_h * 0.5) / h))
+        .Some(.SetScroll(frac * max_y))
+    }
+}
+
+priv fn editor_keys(mut v: ui.View<Msg>) {
+    let mac = std.os.target_os() == 1u8
+    let word_mod = if mac { ui.Mods { opt: true } } else { ui.Mods { cmd: true } }
+    let word_shift = if mac { ui.Mods { opt: true, shift: true } } else { ui.Mods { cmd: true, shift: true } }
+    for key in [ui.KeyIn.Enter, .Space, .Backspace, .Delete, .Left, .Right, .Up, .Down, .Home, .End, .Tab] {
+        v.on_key(key, ui.Mods {}, .Edit(key, false))
+        v.on_key(key, ui.Mods { shift: true }, .Edit(key, true))
+    }
+    v.on_key(.Left, word_mod, .WordMove(false, false))
+    v.on_key(.Right, word_mod, .WordMove(true, false))
+    v.on_key(.Left, word_shift, .WordMove(false, true))
+    v.on_key(.Right, word_shift, .WordMove(true, true))
+    v.on_key(.Backspace, word_mod, .WordDelete(false))
+    v.on_key(.Delete, word_mod, .WordDelete(true))
+    v.on_key(.PageUp, ui.Mods {}, .PageMove(-16, false))
+    v.on_key(.PageDown, ui.Mods {}, .PageMove(16, false))
+    v.on_key(.PageUp, ui.Mods { shift: true }, .PageMove(-16, true))
+    v.on_key(.PageDown, ui.Mods { shift: true }, .PageMove(16, true))
+    let cmd = ui.Mods { cmd: true }
+    let cmd_shift = ui.Mods { cmd: true, shift: true }
+    if mac {
+        v.on_key(.Left, cmd, .Edit(.Home, false))
+        v.on_key(.Right, cmd, .Edit(.End, false))
+        v.on_key(.Left, cmd_shift, .Edit(.Home, true))
+        v.on_key(.Right, cmd_shift, .Edit(.End, true))
+        v.on_key(.Up, cmd, .DocEdge(false, false))
+        v.on_key(.Down, cmd, .DocEdge(true, false))
+        v.on_key(.Up, cmd_shift, .DocEdge(false, true))
+        v.on_key(.Down, cmd_shift, .DocEdge(true, true))
+    }
+    v.on_key(.Home, cmd, .DocEdge(false, false))
+    v.on_key(.End, cmd, .DocEdge(true, false))
+    v.on_key(.Home, cmd_shift, .DocEdge(false, true))
+    v.on_key(.End, cmd_shift, .DocEdge(true, true))
+    v.on_key(.Char { ch: 99 }, cmd, .Copy)
+    v.on_key(.Char { ch: 120 }, cmd, .Cut)
+    v.on_key(.Char { ch: 118 }, cmd, .Paste)
+    for ch in [97u32, 122u32] {
+        v.on_key(.Char { ch }, cmd, .Edit(.Char { ch }, false))
+    }
+    v.on_key(.Char { ch: 122 }, cmd_shift, .Edit(.Char { ch: 122 }, true))
+}
+
+priv fn draw_editor(st: AppState, mut v: ui.View<Msg>, p: DaymarkPalette) {
+    let (first, end) = st.editor.visible_range(st.editor_scroll_y, st.viewport_h + LINE_HEIGHT, LINE_HEIGHT)
+    v.row("editor", ui.Box.fill()) { mut v =>
+        v.scroll("page", ui.Box.fill()) { mut v =>
+            v.spacer("top", .Fill, .Fixed(first.to_f32() * LINE_HEIGHT))
+            for i in first..end { editor_line(st, mut v, p, i) }
+            v.spacer("bottom", .Fill, .Fixed((st.editor.line_count() - end).to_f32() * LINE_HEIGHT))
+            if st.link_popup_open && !st.link_popup_items.is_empty() {
+                draw_link_popup(st, mut v, p)
+            }
+        }
+        editor_scrollbar(st, mut v, p)
+    }
+    let click: Msg = .Dismiss
+    let drag: Msg = .EditorUp
+    if v.input_request is .Some(req) {
+        if req.event.kind is .Down { clicks, .. } {
+            click = editor_hit(st, mut v, req.event.x, req.event.y, req.event.mods.shift, clicks)
+        } else if req.event.kind is .Move && st.editor_selecting {
+            let line = std.num.min(st.editor.line_count() - 1, ((st.editor_scroll_y + std.num.max(req.event.y, 0.0)) / LINE_HEIGHT).to_u64())
+            let pos = if line_live(st, line) {
+                match live_hit(mut v, line, st.editor.lines[line], st.parsed_lines[line], req.event.x, true) {
+                    .EditorDown(p2, _) => p2
+                    _ => raw_pos_at(st, mut v, line, req.event.x)
+                }
+            } else { raw_pos_at(st, mut v, line, req.event.x) }
+            drag = .EditorDrag(pos)
+        }
+    }
+    let selecting = st.editor_selecting
+    v.on_input { move ev =>
+        match move ev.kind {
+            .Down { .. } => .Send(click.clone())
+            .Move => if selecting { .Send(drag.clone()) } else { .Pass }
+            .Up { .. } | .Cancel => if selecting { .Send(.EditorUp) } else { .Pass }
+            .Text { text } => .Send(.Input(move text))
+            .Wheel { dy, .. } => .Send(.Scroll(dy, ev.rect.h))
+            _ => .Pass
+        }
+    }
+    editor_keys(mut v)
+}
+
+priv fn backlinks(st: AppState, mut v: ui.View<Msg>, p: DaymarkPalette) {
+    let links = Vec.new<u64>()
+    for i in 0..st.plans.len() {
+        if st.notes[i].id != st.active_note_id && st.plans[i].links.contains(st.active_note_title) { links.push(i) }
+    }
+    if links.is_empty() { return }
+    v.row("links", ui.Box { h: .Fixed(38.0), gap: 10.0, align: .Center }) { mut v =>
+        v.text("label", "Backlinks", label_style(mut v, p.text_subtle, 12.0, ui.FACE_MEDIUM))
+        for i in links {
+            chip(mut v, "n$i", st.notes[i].title, p.surface_alt, p.wikilink)
+            v.on_click(.Open(st.notes[i].id.clone()))
+        }
+    }
+}

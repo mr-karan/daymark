@@ -1,0 +1,122 @@
+namespace daymark
+
+@derive(Copy, Eq)
+pub struct LoadedImage {
+    pub id: ui.ImageId
+    pub w: u32
+    pub h: u32
+}
+
+pub struct ImageRef {
+    pub alt: str
+    pub asset: str
+}
+
+priv struct ImageEntry {
+    asset: str
+    loaded: LoadedImage
+}
+
+pub struct ImageLoader {
+    priv entries: Vec<ImageEntry> = []
+    priv failed: Set<str> = Set.new<str>()
+}
+
+priv const MAX_LOADED_IMAGES: u64 = 16
+priv const MAX_IMAGE_BYTES: u64 = 16 * 1024 * 1024
+
+pub fn parse_image_line(line: str) -> Option<ImageRef> {
+    let t = line.trim_view()
+    if t.starts_with("![[") && t.ends_with("]]") && t.len() > 5 {
+        let inner = t[3..t.len() - 2]
+        if (try inner.find("|")) is .Ok(bar) {
+            let asset = inner[0..bar].trim()
+            let alt = inner[bar + 1..inner.len()].trim()
+            if !asset.is_empty() { return .Some(ImageRef { alt, asset }) }
+        } else {
+            let asset = inner.trim()
+            if !asset.is_empty() { return .Some(ImageRef { alt: "", asset }) }
+        }
+        return .None
+    }
+    if t.starts_with("![") && t.ends_with(")") {
+        let .Ok(mid) = try t.find("](") else { return .None }
+        if mid < 2 { return .None }
+        let alt = t[2..mid].trim()
+        let asset = t[mid + 2..t.len() - 1].trim()
+        if !asset.is_empty() { return .Some(ImageRef { alt, asset }) }
+    }
+    .None
+}
+
+priv fn safe_asset_path(asset: str) -> bool {
+    if asset.is_empty() || asset.contains("\0") || asset.contains("\\") ||
+        asset.contains("://") || asset.starts_with("data:") || asset.starts_with("/") {
+        return false
+    }
+    for seg in asset.split("/") {
+        if seg.is_empty() || seg == "." || seg == ".." { return false }
+    }
+    true
+}
+
+pub fn resolve_image_path(home: str, asset: str) -> Option<str> needs { std.sys.Fs } {
+    if home.is_empty() || !safe_asset_path(asset) { return .None }
+    let root: Option<str> = try std.sys.Fs.resolve(home)
+    let .Some(base) = root else { return .None }
+    let prefix = if base.ends_with("/") { base.clone() } else { "$base/" }
+    for candidate in ["$base/$asset", "$base/assets/$asset"] {
+        let resolved: Option<str> = try std.sys.Fs.resolve(candidate)
+        let .Some(full) = resolved else { continue }
+        if !full.starts_with(prefix) { continue }
+        let meta: Option<std.sys.Stat> = try std.sys.Fs.stat(full)
+        if meta is .Some(m) && m.kind is .File && m.len <= MAX_IMAGE_BYTES {
+            return .Some(full)
+        }
+    }
+    .None
+}
+
+pub fn sync_note_images(mut loader: ImageLoader, mut sh: ui.Window, mut st: AppState, home: str) needs { std.sys.Fs, ui.WindowHost } {
+    if st.editor_mode != .Read || home.is_empty() { return }
+    let changed = false
+    for line in st.editor.lines {
+        let .Some(img_ref) = parse_image_line(line) else { continue }
+        if st.loaded_images.contains(img_ref.asset) || loader.failed.contains(img_ref.asset) { continue }
+        let .Some(path) = resolve_image_path(home, img_ref.asset) else {
+            let _ = loader.failed.insert(img_ref.asset)
+            continue
+        }
+        let bytes_opt: Option<Vec<u8>> = try std.sys.Fs.read(path)
+        let .Some(bytes) = bytes_opt else {
+            let _ = loader.failed.insert(img_ref.asset)
+            continue
+        }
+        let caps = image.Caps { max_pixels: 4096u64 * 4096u64, max_chunks: 4096u64 }
+        let decoded: Option<image.Image> = try image.decode(bytes.view_of(), caps)
+        let .Some(pic) = decoded else {
+            let _ = loader.failed.insert(img_ref.asset)
+            continue
+        }
+        let id = sh.upload_image(pic.pixels.view_of(), pic.w.to_u64(), pic.h.to_u64())
+        if id.is_none() {
+            let _ = loader.failed.insert(img_ref.asset)
+            continue
+        }
+        if loader.entries.len() >= MAX_LOADED_IMAGES {
+            let .Ok(old) = try loader.entries.swap_remove(0) else { continue }
+            sh.release_image(old.loaded.id)
+            let _ = st.loaded_images.remove(old.asset)
+        }
+        let loaded = LoadedImage { id, w: pic.w, h: pic.h }
+        loader.entries.push(ImageEntry { asset: img_ref.asset.clone(), loaded })
+        st.loaded_images.insert(img_ref.asset, loaded)
+        changed = true
+    }
+    if changed { st.ui_rev += 1 }
+}
+
+pub fn ImageLoader.close(mut loader: ImageLoader, mut sh: ui.Window) needs { ui.WindowHost } {
+    for entry in loader.entries { sh.release_image(entry.loaded.id) }
+    loader.entries.clear()
+}

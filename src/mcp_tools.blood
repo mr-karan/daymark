@@ -1,0 +1,295 @@
+namespace daymark
+
+@derive(std.Json)
+@std.Json(deny_unknown_fields)
+priv struct ListNotesArgs { kind: Option<str> = .None }
+
+@derive(std.Json)
+@std.Json(deny_unknown_fields)
+priv struct NoteArgs { note_id: str }
+
+@derive(std.Json)
+@std.Json(deny_unknown_fields)
+priv struct SearchArgs { query: str, limit: u64 = 20 }
+
+@derive(std.Json)
+@std.Json(deny_unknown_fields)
+priv struct TaskArgs { status: str = "all", note_id: Option<str> = .None }
+
+@derive(std.Json)
+@std.Json(deny_unknown_fields)
+priv struct TimelineArgs { date: Option<str> = .None }
+
+@derive(std.Json)
+@std.Json(deny_unknown_fields)
+priv struct DiffArgs { note_id: str, from_rev: i64, to_rev: i64 }
+
+@derive(std.Json)
+@std.Json(deny_unknown_fields)
+priv struct WriteArgs { note_id: str, kind: str, title: str, body: str, expected_rev: Option<i64> = .None }
+
+@derive(std.Json)
+@std.Json(deny_unknown_fields)
+priv struct PatchArgs { note_id: str, line_index: u64, expect: str, replacement: str, expected_rev: Option<i64> = .None }
+
+@derive(std.Json)
+@std.Json(deny_unknown_fields)
+priv struct RenameArgs { note_id: str, new_note_id: str, new_title: Option<str> = .None, expected_rev: Option<i64> = .None }
+
+@derive(std.Json)
+priv struct OutlineResult { note_id: str, headings: Vec<OutlineItem> }
+
+@derive(std.Json)
+@std.Json(deny_unknown_fields)
+priv struct DeleteArgs { note_id: str, expected_rev: Option<i64> = .None }
+
+@derive(std.Json)
+priv struct DeleteResult { deleted: bool, note_id: str, rev: i64 }
+
+@derive(std.Json)
+@std.Json(deny_unknown_fields)
+priv struct AppendArgs { note_id: str, line: str }
+
+@derive(std.Json)
+@std.Json(deny_unknown_fields)
+priv struct ToggleArgs { note_id: str, line_index: u64 }
+
+@derive(std.Json)
+@std.Json(deny_unknown_fields)
+priv struct ScheduleArgs { note_id: str, line_index: u64, start_min: u16, end_min: u16 }
+
+@derive(std.Json)
+@std.Json(deny_unknown_fields)
+priv struct ThemeArgs { slug: str }
+
+@derive(std.Json)
+@std.Json(deny_unknown_fields)
+priv struct ControlArgs { cmd: str, payload: str = "{}", wait_ms: u64 = 1500 }
+
+@derive(std.Json)
+priv struct WorkspaceInfo { home: str, today: str, version: str, read_only: bool, notes: u64 }
+
+@derive(std.Json)
+priv struct ReadResult {
+    note_id: str
+    title: str
+    kind: str
+    body: str
+    rev: i64
+    summary: NoteSummary
+    time_blocks: Vec<TimeBlock>
+    backlinks: Vec<str>
+}
+
+@derive(std.Json)
+priv struct ThemeInfo { slug: str, name: str, dark: bool }
+
+@derive(std.Json)
+priv struct ThemeList { active: str, themes: Vec<ThemeInfo> }
+
+@derive(std.Json)
+priv struct TimelineEntry {
+    line_index: u64
+    title: str
+    start_min: u16
+    end_min: u16
+    time: str
+    lane: u16
+    lane_count: u16
+}
+
+@derive(std.Json)
+priv struct TimelineResult { date: str, blocks: Vec<TimelineEntry> }
+
+priv fn json_field<T: std.Json>(key: str, value: T) -> str {
+    "{\"${key}\":${std.json.encode<T>(value)}}"
+}
+
+priv fn read_docs(mut db: WorkspaceStore) -> Vec<SearchDoc> needs { std.sys.Fs } fails { bsqlite.Error } {
+    let docs = Vec.new<SearchDoc>()
+    for n in move db.all_notes()? { docs.push(SearchDoc { id: n.id, kind: n.kind, title: n.title, body: n.body }) }
+    docs
+}
+
+priv fn read_note_json(mut db: WorkspaceStore, id: str, today: str) -> str needs { std.sys.Fs } fails { bsqlite.Error } {
+    let .Some(n) = db.get_note(id)? else { fail bsqlite.Error.NotFound }
+    let summary = extract_summary(n.body.split("\n").view_of(), today)
+    let backlinks = Vec.new<str>()
+    for doc in read_docs(mut db)? {
+        if doc.id != id && doc.body.contains("[[") && plan_doc(doc, today).links.contains(n.title) { backlinks.push(doc.id.clone()) }
+    }
+    std.json.encode<ReadResult>(ReadResult {
+        note_id: id.clone(), title: n.title.clone(), kind: n.kind.clone(), body: n.body.clone(), rev: n.rev,
+        time_blocks: summary.time_blocks.clone(), summary, backlinks
+    })
+}
+
+priv fn search_json(mut db: WorkspaceStore, args: SearchArgs) -> str needs { std.sys.Fs } fails { bsqlite.Error } {
+    let docs = read_docs(mut db)?
+    let query = parse_search_query(args.query)
+    let limit = std.num.min(args.limit, docs.len())
+    let matcher = fuzzy.Matcher.new(.Smart)
+    let hits = Vec.new<SearchResult>()
+    let seen = Set.new<str>()
+    for hit in move db.fts_search(query.text, limit)? {
+        for doc in docs {
+            if doc.id != hit.id || !search_accepts(doc, query) { continue }
+            let _ = seen.insert(hit.id.clone())
+            hits.push(SearchResult { id: hit.id, kind: hit.kind, title: hit.title, score: hit.score, preview: hit.snippet })
+            break
+        }
+    }
+    if hits.len() < limit {
+        for hit in move search_docs(mut matcher, docs.view_of(), args.query, limit) {
+            if !seen.contains(hit.id) { hits.push(move hit) }
+            if hits.len() == limit { break }
+        }
+    }
+    json_field<Vec<SearchResult>>("results", hits)
+}
+
+priv fn tasks_json(mut db: WorkspaceStore, args: TaskArgs, today: str) -> str needs { std.sys.Fs } fails { bsqlite.Error } {
+    let filter: TaskFilter = match args.status {
+        "open" => .Open
+        "done" => .Done
+        "overdue" => .Overdue
+        "all" => .All
+        _ => fail bsqlite.Error.Usage
+    }
+    let tasks = Vec.new<PlannerTask>()
+    for doc in read_docs(mut db)? {
+        if args.note_id is .Some(id) && doc.id != id { continue }
+        let plan = plan_doc(doc, today)
+        for t in move plan.tasks { if accepts_task(t, filter) { tasks.push(move t) } }
+    }
+    json_field<Vec<PlannerTask>>("tasks", tasks)
+}
+
+priv fn timeline_json(mut db: WorkspaceStore, date: str) -> str needs { std.sys.Fs } fails { bsqlite.Error } {
+    if parse_iso(date).is_none() { fail bsqlite.Error.Usage }
+    let blocks = Vec.new<TimelineEntry>()
+    if db.get_note("daily/$date")? is .Some(n) {
+        let summary = extract_summary(n.body.split("\n").view_of(), date)
+        for placed in place_blocks(summary.time_blocks.view_of(), TimelineConfig {}) {
+            let b = placed.block
+            let time = format_time_range(TimeRange { start_min: b.start_min, end_min: b.end_min })
+            blocks.push(TimelineEntry {
+                title: b.title.clone(), line_index: b.line_index, start_min: b.start_min, end_min: b.end_min,
+                time, lane: placed.lane, lane_count: placed.lane_count
+            })
+        }
+    }
+    std.json.encode<TimelineResult>(TimelineResult { date: date.clone(), blocks })
+}
+
+priv fn diff_json(mut db: WorkspaceStore, args: DiffArgs) -> str needs { std.sys.Fs } fails { bsqlite.Error } {
+    let before: Option<str> = .None
+    let after: Option<str> = .None
+    for r in db.list_revisions(args.note_id)? {
+        if r.rev == args.from_rev { before = .Some(r.body.clone()) }
+        if r.rev == args.to_rev { after = .Some(r.body.clone()) }
+    }
+    let .Some(a) = before else { fail bsqlite.Error.NotFound }
+    let .Some(b) = after else { fail bsqlite.Error.NotFound }
+    json_field<str>("diff", diff_revisions(a, b))
+}
+
+priv fn themes_json(mut db: WorkspaceStore, home: str) -> str needs { std.sys.Fs } fails { bsqlite.Error } {
+    let themes = Vec.new<ThemeInfo>()
+    let catalog = theme_catalog(home)
+    let slug = db.get_pref("theme")? ?? "daymark-dark"
+    let active = catalog[theme_index(catalog.view_of(), slug) ?? 0].slug.clone()
+    for t in move catalog { themes.push(ThemeInfo { slug: t.slug, name: t.name, dark: t.dark }) }
+    std.json.encode<ThemeList>(ThemeList { active, themes })
+}
+
+priv fn set_preference(mut db: WorkspaceStore, home: str, slug: str, now: i64) -> str needs { std.sys.Fs } fails { bsqlite.Error } {
+    let themes = theme_catalog(home)
+    let .Some(i) = theme_index(themes.view_of(), slug) else { fail bsqlite.Error.NotFound }
+    let value = themes[i].slug
+    let payload = std.json.encode<Control>(Control { slug: value.clone() })
+    db.db.transaction_immediate(|mut tx: bsqlite.Database| {
+        let _ = tx.exec_params("INSERT OR REPLACE INTO prefs(key,value) VALUES('theme',?)", [bsqlite.OwnedVal.text(value)])?
+        let _ = tx.exec_params("INSERT INTO agent_commands(cmd,payload,created_ms) VALUES('set_theme',?,?)", [bsqlite.OwnedVal.text(payload), .Int(now)])?
+    })?
+    json_field<str>("slug", value)
+}
+
+priv fn tool_json(mut db: WorkspaceStore, opts: Options, call: mcp.Tool.Call, today: DayDate, now: i64) -> str needs { std.sys.Fs, std.sys.Clock } fails { bsqlite.Error, RevisionConflict, std.json.Bad } {
+    let date = format_iso(today)
+    match call.name {
+        "daymark_workspace_info" => return std.json.encode<WorkspaceInfo>(WorkspaceInfo {
+            home: opts.home.clone(), today: date, version: VERSION, read_only: opts.read_only, notes: db.list_notes(.None)?.len()
+        })
+        "daymark_notes_list" => return json_field<Vec<NoteMeta>>("notes", db.list_notes(call.decode<ListNotesArgs>()?.kind)?)
+        "daymark_note_read" => return read_note_json(mut db, call.decode<NoteArgs>()?.note_id, date)?
+        "daymark_note_outline" => {
+            let id = call.decode<NoteArgs>()?.note_id
+            let .Some(n) = db.get_note(id)? else { fail bsqlite.Error.NotFound }
+            let lines = split_lines(n.body)
+            return std.json.encode<OutlineResult>(OutlineResult { note_id: n.id, headings: outline_of(lines.view_of()) })
+        }
+        "daymark_search" => return search_json(mut db, call.decode<SearchArgs>()?)?
+        "daymark_tasks_list" => return tasks_json(mut db, call.decode<TaskArgs>()?, date)?
+        "daymark_timeline_get" => return timeline_json(mut db, call.decode<TimelineArgs>()?.date ?? date)?
+        "daymark_revisions_list" => return json_field<Vec<NoteRevision>>("revisions", db.list_revisions(call.decode<NoteArgs>()?.note_id)?)
+        "daymark_revision_diff" => return diff_json(mut db, call.decode<DiffArgs>()?)?
+        "daymark_themes_list" => return themes_json(mut db, opts.home)?
+        "daymark_ui_state" => return state_json(mut db)?
+        _ => {}
+    }
+    if opts.read_only { fail bsqlite.Error.Usage }
+    let saved = match call.name {
+        "daymark_note_write" => {
+            let a = call.decode<WriteArgs>()?
+            if a.kind.trim().is_empty() { fail bsqlite.Error.Usage }
+            db.save_note_cas(a.note_id, a.kind, a.title, a.body, now, a.expected_rev)?
+        }
+        "daymark_note_patch" => {
+            let a = call.decode<PatchArgs>()?
+            db.patch_note_line(a.note_id, a.line_index, a.expect, a.replacement, now, a.expected_rev)?
+        }
+        "daymark_note_rename" => {
+            let a = call.decode<RenameArgs>()?
+            let renamed = db.rename_note(a.note_id, a.new_note_id, a.new_title, now, a.expected_rev)?
+            return std.json.encode<RenameResult>(renamed)
+        }
+        "daymark_note_delete" => {
+            let a = call.decode<DeleteArgs>()?
+            let rev = db.delete_note(a.note_id, a.expected_rev)?
+            return std.json.encode<DeleteResult>(DeleteResult { deleted: true, note_id: a.note_id, rev })
+        }
+        "daymark_note_append" => {
+            let a = call.decode<AppendArgs>()?
+            let id = if a.note_id == "today" { note_id(today) } else { a.note_id.clone() }
+            let input = append_input(mut db, id, a.line)?
+            save_input(mut db, input, now)?
+        }
+        "daymark_task_toggle" => {
+            let a = call.decode<ToggleArgs>()?
+            change_task(mut db, a.note_id, a.line_index, .Toggle, today, now, .None)?
+        }
+        "daymark_task_schedule" => {
+            let a = call.decode<ScheduleArgs>()?
+            let range = TimeRange { start_min: a.start_min, end_min: a.end_min }
+            change_task(mut db, a.note_id, a.line_index, .Schedule(range), today, now, .None)?
+        }
+        "daymark_theme_set" => return set_preference(mut db, opts.home, call.decode<ThemeArgs>()?.slug, now)?
+        "daymark_ui_control" => {
+            let a = call.decode<ControlArgs>()?
+            return queue_control(mut db, opts.home, a.cmd, a.payload, a.wait_ms)?
+        }
+        _ => fail bsqlite.Error.NotFound
+    }
+    std.json.encode<StoredNote>(saved)
+}
+
+priv fn handle_tool(mut db: WorkspaceStore, opts: Options, call: mcp.Tool.Call, today: DayDate, now: i64) -> mcp.Tool.Result needs { std.sys.Fs, std.sys.Clock } {
+    let raw = tool_json(mut db, opts, call, today, now) catch {
+        std.json.Bad { .. } => return mcp.Tool.Result.error("Invalid tool arguments")
+        RevisionConflict { expected, actual } => return mcp.Tool.Result.error("Revision conflict: expected $expected, found $actual")
+        e => return mcp.Tool.Result.error("Daymark: $e")
+    }
+    let .Ok(obj) = try mcp.JsonObject.parse(raw) else { return mcp.Tool.Result.error("Invalid result") }
+    mcp.Tool.Result { content: [.Text(raw)], structured: .Some(move obj) }
+}

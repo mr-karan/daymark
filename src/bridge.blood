@@ -1,0 +1,117 @@
+namespace daymark
+
+priv fn snapshot(st: AppState, now: i64) -> UiStateSnapshot {
+    UiStateSnapshot {
+        active_note_id: st.active_note_id.clone(), active_view: view_slug(st.main_view),
+        theme_slug: st.themes[st.theme_idx].slug.clone(), cursor_line: st.editor.cursor.line,
+        cursor_col: st.editor.cursor.col, palette_open: st.overlay == .Search, revisions_open: st.overlay == .Revisions,
+        open_tasks: st.summary.open_tasks, done_tasks: st.summary.done_tasks, updated_ms: now
+    }
+}
+
+priv fn refresh_external(mut db: WorkspaceStore, mut st: AppState) -> bool needs { std.sys.Fs } fails { bsqlite.Error } {
+    if db.workspace_watermark()? == st.workspace_mark { return false }
+    load_notes(mut db, mut st)?
+    true
+}
+
+priv fn run_control(mut db: WorkspaceStore, mut st: AppState, command: AgentCommand, home: str, now: i64) needs { std.sys.Fs } fails { bsqlite.Error } {
+    let c = parse_control(command.cmd, command.payload)?
+    let effect: ReduceEffect = match command.cmd {
+        "open_note" => {
+            let id = if c.note_id == "today" { note_id(st.today) } else { c.note_id.clone() }
+            if db.get_note(id)?.is_none() && !(id.starts_with("daily/") && parse_iso(id[6..id.len()]).is_some()) { fail bsqlite.Error.NotFound }
+            .OpenNote(id)
+        }
+        "switch_view" => {
+            let .Some(target) = parse_view(c.view) else { fail bsqlite.Error.Usage }
+            reduce(mut st, .View(target))
+        }
+        "set_theme" => {
+            let themes = theme_catalog(home)
+            let .Some(index) = theme_index(themes.view_of(), c.slug) else { fail bsqlite.Error.NotFound }
+            db.set_pref("theme", themes[index].slug)?
+            st.themes = move themes
+            reduce(mut st, .ApplyTheme(index))
+        }
+        "toggle_read_mode" => reduce(mut st, .ToggleReadMode)
+        "toggle_live_preview" => reduce(mut st, .ToggleLivePreview)
+        "open_find" => {
+            if c.text.is_empty() { reduce(mut st, .OpenFind) }
+            else {
+                st.find_open = true
+                reduce(mut st, .FindQuery(c.text.clone()))
+            }
+        }
+        "open_rename" => reduce(mut st, .OpenRename)
+        "jump_line" => reduce(mut st, .JumpLine(c.line_index ?? 0))
+        "open_palette" => reduce(mut st, .Palette)
+        "open_themes" => reduce(mut st, .Themes)
+        "open_revisions" => .LoadRevisions
+        "open_capture" => reduce(mut st, .Capture)
+        "close_overlays" => reduce(mut st, .Dismiss)
+        "toggle_task" => .Task(c.note_id, c.line_index ?? 0, .Toggle)
+        "capture" => .Capture(c.text.trim())
+        "reload" => {
+            save_active(mut db, mut st, now)?
+            load_notes(mut db, mut st)?
+            let id = st.active_note_id.clone()
+            open_note(mut db, mut st, id)?
+            let slug = st.themes[st.theme_idx].slug.clone()
+            st.themes = theme_catalog(home)
+            st.theme_idx = theme_index(st.themes.view_of(), slug) ?? 0
+            .None
+        }
+        _ => fail bsqlite.Error.Usage
+    }
+    if !(effect is .None) { let _ = handle_effect(mut db, mut st, move effect, home, now)? }
+}
+
+priv fn capture_screenshot(mut sh: ui.Window, home: str, payload: str) -> str needs { std.sys.Fs, ui.WindowHost } fails { bsqlite.Error } {
+    let target = screenshot_target(home, payload)?
+    // A no-replace link protects files created after validation.
+    let tmp = "$target.tmp"
+    try {
+        let fd = std.sys.Fs.open_mode_os(std.path.OsPath.from_str(tmp), .CreateNew, 384)?
+        defer { let _ = try std.sys.Fs.remove(tmp) }
+        std.sys.Fs.close(move fd)?
+        if !sh.screenshot(tmp) { fail bsqlite.Error.Io }
+        std.sys.Fs.link_os(std.path.OsPath.from_str(tmp), std.path.OsPath.from_str(target))?
+    } catch { std.sys.IoError { .. } => fail bsqlite.Error.Io, _ => ? }
+    let path = std.json.encode<str>(target)
+    "{\"status\":\"done\",\"path\":$path}"
+}
+
+priv fn poll_control(mut db: WorkspaceStore, mut st: AppState, mut sh: ui.Window, home: str, now: i64) -> bool needs { std.sys.Fs, ui.WindowHost } fails { bsqlite.Error } {
+    // Draw between commands so a screenshot sees the immediately preceding change.
+    let commands = db.poll_pending_commands(1)?
+    if commands.is_empty() { return false }
+    let command = commands[0]
+    let status = "done"
+    let result = r#"{"status":"done"}"#
+    if command.cmd == "screenshot" {
+        match (try capture_screenshot(mut sh, home, command.payload)) {
+            .Ok(reply) => result = reply
+            .Err(_) => {
+                status = "error"
+                result = r#"{"status":"error","message":"Screenshot refused or failed"}"#
+            }
+        }
+    } else {
+        match try run_control(mut db, mut st, command, home, now) {
+            .Ok(_) => {
+                if command.cmd == "set_theme" || command.cmd == "reload" {
+                    let _ = sh.set_theme(window_theme(st.themes[st.theme_idx].dark))
+                }
+                db.publish_ui_state(snapshot(st, now))?
+            }
+            .Err(e) => {
+                status = "error"
+                result = "{\"status\":\"error\",\"message\":\"$e\"}"
+            }
+        }
+    }
+    db.complete_agent_command(command.id, result, now, status)?
+    if command.id % 32 == 0 { db.prune_agent_commands()? }
+    true
+}

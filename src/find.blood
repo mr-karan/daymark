@@ -1,0 +1,41 @@
+namespace daymark
+
+@derive(Copy, Eq, Show)
+pub struct FindMatch {
+    pub line: u64
+    pub start: u64
+    pub end: u64
+}
+
+priv fn ascii_eq_ci(text: str, at: u64, needle: str) -> bool {
+    if at + needle.len() > text.len() { return false }
+    for i in 0..needle.len() {
+        let a = text.byte(at + i)
+        let b = needle.byte(i)
+        if a >= 'A' && a <= 'Z' { a += 32 }
+        if b >= 'A' && b <= 'Z' { b += 32 }
+        if a != b { return false }
+    }
+    true
+}
+
+pub fn find_all_matches(lines: [str], query: str) -> Vec<FindMatch> {
+    let out = Vec.new<FindMatch>()
+    if query.is_empty() { return out }
+    let qlen = query.len()
+    for line_idx in 0..lines.len() {
+        let line = lines[line_idx]
+        if line.len() < qlen { continue }
+        let limit = line.len() - qlen
+        let i = 0u64
+        while i <= limit {
+            if ascii_eq_ci(line, i, query) && line.is_char_boundary(i) && line.is_char_boundary(i + qlen) {
+                out.push(FindMatch { line: line_idx, start: i, end: i + qlen })
+                i += qlen
+            } else {
+                i += 1
+            }
+        }
+    }
+    out
+}

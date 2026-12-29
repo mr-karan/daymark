@@ -1,0 +1,185 @@
+namespace daymark
+
+priv fn live_font(parsed: ParsedLine, kind: ReadKind) -> ui.Font {
+    let base: f32 = if parsed.heading_level == 1 { 20.0 } else if parsed.heading_level > 1 { 17.0 } else { 15.0 }
+    let base_face = if parsed.heading_level > 0 { ui.FACE_SEMIBOLD } else { ui.FACE_REGULAR }
+    match kind {
+        .Bold => ui.Font.sized(base, ui.FACE_BOLD)
+        .Italic => ui.Font.sized(base, ui.FACE_MEDIUM)
+        .Token(.Code) | .Token(.TimeBlock) => ui.Font.sized(13.0, ui.FACE_MONO)
+        .Token(.WikiLink) | .Token(.Tag) | .Token(.Mention) => ui.Font.sized(base, ui.FACE_MEDIUM)
+        _ => ui.Font.sized(base, base_face)
+    }
+}
+
+priv fn live_content_start(s: str, parsed: ParsedLine) -> (u64, bool, bool) {
+    let first = skip_spaces(s, 0)
+    if parsed.task.is_some() { return (skip_spaces(s, first + 5), true, false) }
+    if parsed.heading_level > 0 { return (skip_spaces(s, first + parsed.heading_level.to_u64()), false, false) }
+    if first < s.len() && s.byte(first) == '>' && (first + 1 == s.len() || std.text.is_ascii_space(s.byte(first + 1))) {
+        return (skip_spaces(s, first + 1), false, true)
+    }
+    (first, false, false)
+}
+
+priv fn live_run_pad(kind: ReadKind) -> f32 {
+    if kind is .Highlight | .Token(.Code) | .Token(.TimeBlock) | .Token(.WikiLink) | .Token(.Tag) | .Token(.Mention) {
+        4.0
+    } else { 0.0 }
+}
+
+priv fn live_line_prefix_x(mut v: ui.View<Msg>, s: str, parsed: ParsedLine, target_col: u64) -> f32 {
+    let (start, has_task, has_quote) = live_content_start(s, parsed)
+    let first = skip_spaces(s, 0)
+    let x = v.measure_bytes(s[0..first], ui.Font.sized(15.0, ui.FACE_REGULAR))
+    if has_task { x += 24.0 }
+    if has_quote { x += 12.0 }
+    if target_col <= start { return x }
+    let index = 0u64
+    let at = start
+    while at < s.len() && at < target_col {
+        let run = read_run(s, parsed, at, mut index)
+        let pad = live_run_pad(run.kind)
+        let font = live_font(parsed, run.kind)
+        if run.start < run.end {
+            x += pad
+            if target_col <= run.start { break }
+            let stop = std.num.min(run.end, target_col)
+            x += v.measure_bytes(s[run.start..stop], font)
+            if target_col >= run.end { x += pad }
+        }
+        if target_col <= run.next { break }
+        at = run.next
+    }
+    x
+}
+
+priv fn live_hit(mut v: ui.View<Msg>, line: u64, s: str, parsed: ParsedLine, x: f32, shift: bool) -> Msg {
+    let (start, has_task, has_quote) = live_content_start(s, parsed)
+    let first = skip_spaces(s, 0)
+    let left = 10.0 + v.measure_bytes(s[0..first], ui.Font.sized(15.0, ui.FACE_REGULAR))
+    if has_task {
+        if x >= left && x < left + 24.0 && !shift { return .Toggle(line) }
+        left += 24.0
+    }
+    if has_quote { left += 12.0 }
+    if x < left { return .EditorDown(Pos { line, col: start }, shift) }
+    let index = 0u64
+    let at = start
+    while at < s.len() {
+        let run = read_run(s, parsed, at, mut index)
+        let pad = live_run_pad(run.kind)
+        let font = live_font(parsed, run.kind)
+        left += pad
+        let w = if run.start < run.end { v.measure_bytes(s[run.start..run.end], font) } else { 0.0 }
+        if x < left + w {
+            if x >= left && !shift && run.kind == .Token(.WikiLink) {
+                return .Link(s[run.source + 2..run.target_end].trim())
+            }
+            let col = run.start
+            let last = 0.0
+            while col < run.end {
+                let next = col + 1
+                while !s.is_char_boundary(next) { next += 1 }
+                let width = v.measure_bytes(s[run.start..next], font)
+                if x < left + (last + width) / 2.0 { break }
+                last = width
+                col = next
+            }
+            return .EditorDown(Pos { line, col }, shift)
+        }
+        left += w + pad
+        at = run.next
+    }
+    .EditorDown(Pos { line, col: s.len() }, shift)
+}
+
+priv fn draw_live_line(st: AppState, mut v: ui.View<Msg>, p: DaymarkPalette, i: u64) {
+    let s = st.editor.lines[i]
+    let parsed = st.parsed_lines[i]
+    if s.trim_start_view().starts_with("![") && parse_image_line(s) is .Some(img_ref) {
+        let label = if img_ref.alt.is_empty() { "Image: ${img_ref.asset}" } else { "Image: ${img_ref.alt}" }
+        v.row_ix(i, ui.Box { h: .Fixed(LINE_HEIGHT), pad: ui.Insets.xy(10.0, 0.0), align: .Center }) { mut v =>
+            chip(mut v, "img_chip", label, p.surface_alt, p.text_muted)
+        }
+        return
+    }
+    let (start, has_task, has_quote) = live_content_start(s, parsed)
+    let first = skip_spaces(s, 0)
+    let base_font = ui.Font.sized(if parsed.heading_level == 1 { 20.0 } else if parsed.heading_level > 1 { 17.0 } else { 15.0 },
+        if parsed.heading_level > 0 { ui.FACE_SEMIBOLD } else { ui.FACE_REGULAR })
+    let base_ink = if parsed.heading_level > 0 { p.heading } else if parsed.task == .Some(.Done) { p.task_done } else { p.text }
+    v.stack_ix(i, ui.Box {
+        h: .Fixed(LINE_HEIGHT), pad: ui.Insets.xy(10.0, 0.0),
+        style: v.style(ui.Style { bg: .Some(p.bg), radius: 6.0, clip_children: true })
+    }) { mut v =>
+        if st.find_open {
+            for m in st.find_matches {
+                if m.line != i { continue }
+                let mx = live_line_prefix_x(mut v, s, parsed, m.start)
+                let mw = std.num.max(3.0, live_line_prefix_x(mut v, s, parsed, m.end) - mx)
+                highlight(mut v, "fm${m.start}", mx, mw, p.now_line.with_alpha(0.32))
+            }
+        }
+        if st.editor.ordered_selection() is .Some((a, b)) && i >= a.line && i <= b.line {
+            let sel_a = if i == a.line { a.col } else { 0u64 }
+            let sel_b = if i == b.line { b.col } else { s.len() }
+            let sx = live_line_prefix_x(mut v, s, parsed, sel_a)
+            let sw = live_line_prefix_x(mut v, s, parsed, sel_b) - sx
+            if sw >= 0.0 { highlight(mut v, "selection", sx, std.num.max(3.0, sw), p.selection_bg) }
+        }
+        v.row("spans", ui.Box { h: .Fill, align: .Center }) { mut v =>
+            if first > 0 {
+                let indent_w = v.measure_bytes(s[0..first], ui.Font.sized(15.0, ui.FACE_REGULAR))
+                v.spacer("indent", .Fixed(indent_w), .Fixed(1.0))
+            }
+            if has_task {
+                let task = parsed.task ?? .Open
+                let icon = match task {
+                    .Done => "checkmark.circle.fill"
+                    .Cancelled => "xmark.circle"
+                    .Scheduled => "arrow.right.circle"
+                    .Open => "circle"
+                }
+                let color = if task == .Done { p.success } else if task == .Scheduled { p.accent } else { p.task_open }
+                v.col("cb", ui.Box { w: .Fixed(24.0), h: .Fill, justify: .Center }) { mut v =>
+                    symbol(mut v, icon, color)
+                }
+            }
+            if has_quote {
+                v.rect("qb", ui.Box { w: .Fixed(3.0), h: .Fixed(20.0), style: v.style(ui.Style { bg: .Some(p.accent) }) })
+                v.spacer("qg", .Fixed(9.0), .Fixed(1.0))
+            }
+            let index = 0u64
+            let at = start
+            while at < s.len() {
+                let run = read_run(s, parsed, at, mut index)
+                if run.start < run.end {
+                    let part = s[run.start..run.end]
+                    let style = read_style(run.kind, p, parsed, base_font, base_ink)
+                    let pad = live_run_pad(run.kind)
+                    let w = v.measure_text(part, style.font) + 2.0 * pad
+                    let bg = v.style(ui.Style { bg: style.bg, radius: 4.0 })
+                    let tx = v.style(ui.Style { font: style.font, color: style.color })
+                    if run.kind == .Strike {
+                        v.stack_ix(at, ui.Box { w: .Fixed(w), h: .Fixed(22.0), align: .Center, justify: .Center }) { mut v =>
+                            v.text("value", part, tx)
+                            v.row("strike_row", ui.Box { h: .Fill, align: .Center }) { mut v =>
+                                v.rect("strike", ui.Box { w: .Fixed(w), h: .Fixed(1.0), style: v.style(ui.Style { bg: .Some(p.task_done) }) })
+                            }
+                        }
+                    } else if pad > 0.0 {
+                        v.row_at("pill", at, ui.Box {
+                            w: .Fixed(w), h: .Fixed(21.0), align: .Center, pad: ui.Insets.xy(pad, 0.0), style: bg
+                        }) { mut v =>
+                            v.text("value", part, tx)
+                        }
+                    } else {
+                        v.text_box("s$at", part, .Fixed(w), .Fixed(24.0), tx)
+                    }
+                }
+                at = run.next
+            }
+        }
+    }
+}

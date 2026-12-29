@@ -1,0 +1,102 @@
+namespace daymark
+
+@derive(std.Json)
+@std.Json(deny_unknown_fields)
+priv struct Control {
+    note_id: str = ""
+    view: str = ""
+    slug: str = ""
+    text: str = ""
+    path: str = ""
+    line_index: Option<u64> = .None
+}
+
+priv fn screenshot_name(name: str) -> bool {
+    if name.len() <= 4 || name.len() > 128 || !name.ends_with(".png") || name.starts_with(".") { return false }
+    for i in 0..name.len() {
+        let c = name.byte(i)
+        if c < 32 || c == '/' || c == '\\' { return false }
+    }
+    true
+}
+
+priv fn screenshot_target(home: str, payload: str) -> str needs { std.sys.Fs } fails { bsqlite.Error } {
+    let c = parse_control("screenshot", payload)?
+    try {
+        let dir = std.path.join(std.sys.Fs.resolve(home)?, "screenshots")
+        if !std.sys.Fs.exists(dir)? { std.sys.Fs.make_dir_all(dir)? }
+        if !(std.sys.Fs.lstat(dir)?.kind is .Dir) || std.sys.Fs.resolve(dir)? != dir { fail bsqlite.Error.Usage }
+        let target = std.path.join(dir, c.path)
+        match (try std.sys.Fs.lstat(target)) {
+            .Ok(_) => fail bsqlite.Error.Usage
+            .Err(e) => { if !(e.kind is .NotFound) { fail bsqlite.Error.Io } }
+        }
+        target
+    } catch { std.sys.IoError { .. } => fail bsqlite.Error.Io, _ => ? }
+}
+
+priv fn parse_control(cmd: str, payload: str) -> Control fails { bsqlite.Error } {
+    let c = std.json.decode<Control>(payload) catch { _ => fail bsqlite.Error.Mismatch }
+    let valid = match cmd {
+        "open_note" => !c.note_id.is_empty()
+        "switch_view" => parse_view(c.view).is_some()
+        "set_theme" => !c.slug.is_empty()
+        "toggle_task" => !c.note_id.is_empty() && c.line_index.is_some()
+        "jump_line" => c.line_index.is_some()
+        "open_find" => !c.text.contains("\n") && !c.text.contains("\r")
+        "capture" => !c.text.trim().is_empty() && !c.text.contains("\n") && !c.text.contains("\r")
+        "screenshot" => screenshot_name(c.path)
+        "open_palette" | "open_themes" | "open_revisions" | "open_capture" | "open_rename" | "close_overlays" | "toggle_read_mode" | "toggle_live_preview" | "reload" => true
+        _ => false
+    }
+    if !valid { fail bsqlite.Error.Usage }
+    c
+}
+
+priv fn queue_control(mut db: WorkspaceStore, home: str, cmd: str, payload: str, wait_ms: u64) -> str needs { std.sys.Clock, std.sys.Fs } fails { bsqlite.Error } {
+    if cmd == "screenshot" {
+        if (try screenshot_target(home, payload)) is .Err(_) {
+            return r#"{"status":"error","message":"Use a new .png filename in the workspace screenshots directory"}"#
+        }
+    } else {
+        let c = parse_control(cmd, payload)?
+        if cmd == "set_theme" && theme_index(theme_catalog(home).view_of(), c.slug).is_none() { fail bsqlite.Error.NotFound }
+    }
+    let id = db.enqueue_agent_command(cmd, payload, std.time.wall_ns() / 1000000)?
+    let start = std.perf.now_ns()
+    let timeout = std.num.min(wait_ms, 30000u64)
+    let delay = 10u64
+    loop {
+        let elapsed = (std.perf.now_ns() - start) / 1000000
+        if elapsed >= timeout { break }
+        std.sys.Clock.sleep(std.time.millis(std.num.min(delay, timeout - elapsed).to_i64()))
+        if db.get_agent_command(id)? is .Some(c) && c.status != "pending" { return c.result.clone() }
+        delay = std.num.min(80u64, delay * 2)
+    }
+    "{\"status\":\"queued\",\"id\":$id}"
+}
+
+priv fn state_json(mut db: WorkspaceStore) -> str needs { std.sys.Fs } fails { bsqlite.Error } {
+    if db.read_ui_state()? is .Some(state) { return std.json.encode<UiStateSnapshot>(state) }
+    r#"{"status":"offline"}"#
+}
+
+priv fn ctl(mut db: WorkspaceStore, home: str, args: [str]) -> str needs { std.sys.Clock, std.sys.Fs } fails { bsqlite.Error } {
+    if args.len == 1 && args[0] == "state" { return state_json(mut db)? }
+    if args.len < 2 || args.len > 3 { fail bsqlite.Error.Usage }
+    if args[0] == "send" {
+        let payload = if args.len == 3 { args[2].clone() } else { "{}" }
+        return queue_control(mut db, home, args[1], payload, 1500)?
+    }
+    if args.len != 2 { fail bsqlite.Error.Usage }
+    let value = args[1]
+    let (cmd, c) = match args[0] {
+        "open" => ("open_note", Control { note_id: value.clone() })
+        "view" => ("switch_view", Control { view: value.clone() })
+        "theme" => ("set_theme", Control { slug: value.clone() })
+        "capture" => ("capture", Control { text: value.clone() })
+        "screenshot" => ("screenshot", Control { path: value.clone() })
+        _ => fail bsqlite.Error.Usage
+    }
+    queue_control(mut db, home, cmd, std.json.encode<Control>(c), 1500)?
+}

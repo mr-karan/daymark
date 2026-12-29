@@ -1,0 +1,563 @@
+namespace daymark
+
+@derive(std.Json)
+pub struct StoredNote {
+    pub id: str
+    pub kind: str
+    pub title: str
+    pub body: str
+    pub updated_ms: i64
+    pub rev: i64
+}
+
+@derive(std.Json)
+pub struct NoteMeta {
+    pub id: str
+    pub kind: str
+    pub title: str
+    pub updated_ms: i64
+    pub rev: i64
+    pub open_tasks: u64
+    pub done_tasks: u64
+}
+
+@derive(std.Json)
+pub struct NoteRevision {
+    pub id: i64
+    pub note_id: str
+    pub rev: i64
+    pub body: str
+    pub saved_ms: i64
+}
+
+@derive(std.Json)
+pub struct SearchHit {
+    pub id: str
+    pub kind: str
+    pub title: str
+    pub snippet: str
+    pub score: i64
+}
+
+pub linear struct WorkspaceStore {
+    priv db: bsqlite.Database
+    priv path: str
+}
+
+priv fn store_text(row: bsqlite.OutRow, column: u64) -> str fails { bsqlite.Error } {
+    let .Some(value) = row.vals[column].as_str() else { fail bsqlite.Error.Mismatch }
+    value
+}
+
+priv fn store_int(row: bsqlite.OutRow, column: u64) -> i64 fails { bsqlite.Error } {
+    let .Some(value) = row.vals[column].as_i64() else { fail bsqlite.Error.Mismatch }
+    value
+}
+
+priv fn store_pragma(mut db: bsqlite.Database, sql: str) -> i64 needs { std.sys.Fs } fails { bsqlite.Error } {
+    let rows = db.query(sql)?
+    if rows.is_empty() { fail bsqlite.Error.Unsupported }
+    store_int(rows.rows[0], 0)?
+}
+
+priv fn create_workspace_tables(mut tx: bsqlite.Database) needs { std.sys.Fs } fails { bsqlite.Error } {
+    let _ = tx.exec("CREATE TABLE notes (id TEXT PRIMARY KEY, kind TEXT NOT NULL, title TEXT NOT NULL, body TEXT NOT NULL, updated_ms INTEGER NOT NULL, rev INTEGER NOT NULL DEFAULT 1)")?
+    let _ = tx.exec("CREATE TABLE note_revisions (id INTEGER PRIMARY KEY AUTOINCREMENT, note_id TEXT NOT NULL, rev INTEGER NOT NULL, body TEXT NOT NULL, saved_ms INTEGER NOT NULL, FOREIGN KEY(note_id) REFERENCES notes(id) ON DELETE CASCADE)")?
+    let _ = tx.exec("CREATE INDEX revisions_by_note ON note_revisions(note_id, rev DESC)")?
+    let _ = tx.exec("CREATE VIRTUAL TABLE notes_fts USING fts5(title, body, content='notes', content_rowid='rowid')")?
+    let _ = tx.exec("CREATE TRIGGER notes_ai AFTER INSERT ON notes BEGIN INSERT INTO notes_fts(rowid,title,body) VALUES(new.rowid,new.title,new.body); END")?
+    let _ = tx.exec("CREATE TRIGGER notes_ad AFTER DELETE ON notes BEGIN INSERT INTO notes_fts(notes_fts,rowid,title,body) VALUES('delete',old.rowid,old.title,old.body); END")?
+    let _ = tx.exec("CREATE TRIGGER notes_au AFTER UPDATE ON notes BEGIN INSERT INTO notes_fts(notes_fts,rowid,title,body) VALUES('delete',old.rowid,old.title,old.body); INSERT INTO notes_fts(rowid,title,body) VALUES(new.rowid,new.title,new.body); END")?
+    let _ = tx.exec("CREATE TABLE prefs (key TEXT PRIMARY KEY, value TEXT NOT NULL)")?
+}
+
+priv fn create_control_tables(mut tx: bsqlite.Database) needs { std.sys.Fs } fails { bsqlite.Error } {
+    let _ = tx.exec("CREATE TABLE IF NOT EXISTS agent_commands (id INTEGER PRIMARY KEY AUTOINCREMENT, cmd TEXT NOT NULL, payload TEXT NOT NULL, status TEXT NOT NULL DEFAULT 'pending', result TEXT NOT NULL DEFAULT '', created_ms INTEGER NOT NULL, done_ms INTEGER NOT NULL DEFAULT 0)")?
+    let _ = tx.exec("CREATE INDEX IF NOT EXISTS pending_commands ON agent_commands(status,id)")?
+    let _ = tx.exec("CREATE TABLE IF NOT EXISTS ui_state (singleton INTEGER PRIMARY KEY CHECK(singleton = 1), active_note_id TEXT NOT NULL, active_view TEXT NOT NULL, theme_slug TEXT NOT NULL, cursor_line INTEGER NOT NULL, cursor_col INTEGER NOT NULL, palette_open INTEGER NOT NULL, revisions_open INTEGER NOT NULL, open_tasks INTEGER NOT NULL, done_tasks INTEGER NOT NULL, updated_ms INTEGER NOT NULL)")?
+}
+
+priv fn init_store(mut db: bsqlite.Database, file: bool) needs { std.sys.Fs } fails { bsqlite.Error } {
+    if file {
+        let _ = db.exec("PRAGMA journal_mode = WAL; PRAGMA synchronous = NORMAL; PRAGMA busy_timeout = 5000")?
+    }
+    let _ = db.exec("PRAGMA foreign_keys = ON; PRAGMA trusted_schema = OFF")?
+    let version = store_pragma(mut db, "PRAGMA user_version")?
+    if version == 3 { return }
+    if version < 0 || version > 3 { fail bsqlite.Error.Unsupported }
+    db.transaction_immediate(|mut tx: bsqlite.Database| {
+        let current = store_pragma(mut tx, "PRAGMA user_version")?
+        if current == 3 { return }
+        if current == 0 {
+            create_workspace_tables(mut tx)?
+        }
+        if current < 2 { create_control_tables(mut tx)? }
+        let _ = tx.exec("ALTER TABLE ui_state ADD COLUMN running INTEGER NOT NULL DEFAULT 1")?
+        let _ = tx.exec("ALTER TABLE notes ADD COLUMN id_lower TEXT")?
+        let rows = tx.query("SELECT id FROM notes")?
+        for row in rows.rows {
+            let id = store_text(row, 0)?
+            let _ = tx.exec_params("UPDATE notes SET id_lower=? WHERE id=?",
+                [bsqlite.OwnedVal.text(std.text.lower(id)), bsqlite.OwnedVal.text(id)])?
+        }
+        let _ = tx.exec("CREATE UNIQUE INDEX notes_by_lower ON notes(id_lower)") catch {
+            bsqlite.Error.Constraint => fail bsqlite.Error.Usage, _ => ?
+        }
+        let _ = tx.exec("PRAGMA user_version = 3")?
+    })?
+}
+
+pub fn WorkspaceStore.open(path: str) -> WorkspaceStore needs { std.sys.Fs } fails { bsqlite.Error } {
+    let db = bsqlite.Database.open_rw(path)?
+    errdefer bsqlite.Database.close(move db)
+    init_store(mut db, true)?
+    WorkspaceStore { db: move db, path: path.clone() }
+}
+
+pub fn WorkspaceStore.open_memory() -> WorkspaceStore needs { std.sys.Fs } fails { bsqlite.Error } {
+    let db = bsqlite.Database.open_memory_rw()?
+    errdefer bsqlite.Database.close(move db)
+    init_store(mut db, false)?
+    WorkspaceStore { db: move db, path: "" }
+}
+
+pub fn WorkspaceStore.close(move s: WorkspaceStore) needs { std.sys.Fs } {
+    let WorkspaceStore { db, .. } = move s
+    bsqlite.Database.close(move db)
+}
+
+pub fn canonical_note_id(id: str) -> str {
+    let low = std.text.lower(id)
+    if low.starts_with("daily/") && id.len() == 16 && parse_iso(id[6..id.len()]).is_some() {
+        return "daily/${id[6..id.len()]}"
+    }
+    id.clone()
+}
+
+pub fn WorkspaceStore.get_note(mut s: WorkspaceStore, raw_id: str) -> Option<StoredNote> needs { std.sys.Fs } fails { bsqlite.Error } {
+    let id = canonical_note_id(raw_id)
+    let rows = s.db.query_params("SELECT kind,title,body,updated_ms,rev FROM notes WHERE id=?", [bsqlite.OwnedVal.text(id)])?
+    let .Some(row) = rows.get(0) else { return .None }
+    .Some(StoredNote {
+        id: id.clone(), kind: store_text(row, 0)?, title: store_text(row, 1)?,
+        body: store_text(row, 2)?, updated_ms: store_int(row, 3)?, rev: store_int(row, 4)?
+    })
+}
+
+@derive(Copy, Eq, Show)
+pub struct RevisionConflict { pub expected: i64, pub actual: i64 }
+
+pub struct BatchNoteInput {
+    pub id: str
+    pub kind: str
+    pub title: str
+    pub body: str
+    pub expected_rev: Option<i64> = .None
+    pub updated_ms: Option<i64> = .None
+}
+
+priv linear struct NoteWriter {
+    priv inserting: bool
+    priv find: bsqlite.Statement
+    priv upsert: bsqlite.Statement
+    priv revise: bsqlite.Statement
+}
+
+priv fn end_statement(move st: bsqlite.Statement, mut db: bsqlite.Database) needs { std.sys.Fs } fails { bsqlite.Error } {
+    match bsqlite.Statement.finish(move st, mut db) {
+        .Closed => {}
+        .Failed(e) => fail e
+        .WrongOwner(other) => {
+            bsqlite.internal.release_statement(move other)
+            fail bsqlite.Error.Usage
+        }
+    }
+}
+
+priv fn NoteWriter.open(mut db: bsqlite.Database, inserting: bool = false) -> NoteWriter needs { std.sys.Fs } fails { bsqlite.Error } {
+    let find = db.prepare("SELECT rev,body,id FROM notes WHERE id_lower=?")?
+    errdefer { let _ = try end_statement(move find, mut db) }
+    let sql = "INSERT INTO notes(id,kind,title,body,updated_ms,rev,id_lower) VALUES(?,?,?,?,?,?,?)"
+    if !inserting {
+        sql.push(" ON CONFLICT(id) DO UPDATE SET kind=excluded.kind,title=excluded.title,body=excluded.body,updated_ms=excluded.updated_ms,rev=excluded.rev")
+    }
+    let upsert = db.prepare(sql)?
+    errdefer { let _ = try end_statement(move upsert, mut db) }
+    let revise = db.prepare("INSERT INTO note_revisions(note_id,rev,body,saved_ms) VALUES(?,?,?,?)")?
+    NoteWriter { inserting, find: move find, upsert: move upsert, revise: move revise }
+}
+
+priv fn NoteWriter.close(move w: NoteWriter, mut db: bsqlite.Database) needs { std.sys.Fs } fails { bsqlite.Error } {
+    let NoteWriter { find, upsert, revise, .. } = move w
+    defer end_statement(move find, mut db)?
+    defer end_statement(move upsert, mut db)?
+    end_statement(move revise, mut db)?
+}
+
+priv fn open_note_writer(mut db: bsqlite.Database, inserting: bool = false) -> NoteWriter needs { std.sys.Fs } fails { bsqlite.Error } {
+    NoteWriter.open(mut db, inserting)?
+}
+
+priv fn write_note_tx(mut w: NoteWriter, mut db: bsqlite.Database, id: str, kind: str, title: str, body: [u8], now_ms: i64, expected_rev: Option<i64>) -> i64 needs { std.sys.Fs } fails { bsqlite.Error, RevisionConflict } {
+    w.write(mut db, id, kind, title, body, now_ms, expected_rev)?
+}
+
+priv fn close_note_writer(move w: NoteWriter, mut db: bsqlite.Database) needs { std.sys.Fs } fails { bsqlite.Error } {
+    NoteWriter.close(move w, mut db)?
+}
+
+priv fn run_write(mut st: bsqlite.Statement, mut db: bsqlite.Database) needs { std.sys.Fs } fails { bsqlite.Error } {
+    while st.step(mut db)? is .Row {}
+    st.reset(mut db)?
+}
+
+priv fn NoteWriter.write(mut w: NoteWriter, mut db: bsqlite.Database, raw_id: str, kind: str, title: str, body: [u8], now_ms: i64, expected_rev: Option<i64>) -> i64 needs { std.sys.Fs } fails { bsqlite.Error, RevisionConflict } {
+    let id = canonical_note_id(raw_id)
+    validate_note_id(id)?
+    let key = bsqlite.OwnedVal.text(id)
+    let lower = bsqlite.OwnedVal.text(std.text.lower(id))
+    let last = 0i64
+    let changed = true
+    if !w.inserting {
+        w.find.bind(1, lower)?
+        if w.find.step(mut db)? is .Row {
+            let .Some(rev) = w.find.column(0)?.as_i64() else { fail bsqlite.Error.Mismatch }
+            let .Some(stored_id) = w.find.column(2)?.as_str() else { fail bsqlite.Error.Mismatch }
+            if stored_id != id { fail bsqlite.Error.Usage }
+            last = rev
+            if w.find.column(1)? is .Text(bytes) { changed = !std.bytes.eq(bytes.view_of(), body) }
+        }
+        w.find.reset(mut db)?
+    }
+    if expected_rev is .Some(expected) && expected != last {
+        fail RevisionConflict { expected, actual: last }
+    }
+    if last == std.i64.MAX { fail bsqlite.Error.IntegerOverflow }
+    let rev = last + 1
+    w.upsert.bind(1, key)?
+    w.upsert.bind(2, bsqlite.OwnedVal.text(kind))?
+    w.upsert.bind(3, bsqlite.OwnedVal.text(title))?
+    let text: bsqlite.OwnedVal = .Text(body.to_vec())
+    w.upsert.bind(4, text)?
+    w.upsert.bind(5, .Int(now_ms))?
+    w.upsert.bind(6, .Int(rev))?
+    w.upsert.bind(7, lower)?
+    run_write(mut w.upsert, mut db)?
+    if changed {
+        w.revise.bind(1, key)?
+        w.revise.bind(2, .Int(rev))?
+        w.revise.bind(3, text)?
+        w.revise.bind(4, .Int(now_ms))?
+        run_write(mut w.revise, mut db)?
+    }
+    rev
+}
+
+pub fn WorkspaceStore.save_note_cas(mut s: WorkspaceStore, raw_id: str, kind: str, title: str, body: [u8], now_ms: i64, expected_rev: Option<i64>) -> StoredNote needs { std.sys.Fs } fails { bsqlite.Error, RevisionConflict } {
+    let id = canonical_note_id(raw_id)
+    let text = try { std.bytes.to_str(body)? } catch { _ => fail bsqlite.Error.Mismatch }
+    let rev = s.db.transaction_immediate(|mut tx: bsqlite.Database| -> i64 {
+        let w = NoteWriter.open(mut tx)?
+        defer NoteWriter.close(move w, mut tx)?
+        w.write(mut tx, id, kind, title, body, now_ms, expected_rev)?
+    })?
+    StoredNote { id: id.clone(), kind: kind.clone(), title: title.clone(), body: text, updated_ms: now_ms, rev }
+}
+
+pub fn WorkspaceStore.save_note(mut s: WorkspaceStore, id: str, kind: str, title: str, body: [u8], now_ms: i64) -> StoredNote needs { std.sys.Fs } fails { bsqlite.Error } {
+    s.save_note_cas(id, kind, title, body, now_ms, .None) catch {
+        RevisionConflict { .. } => fail bsqlite.Error.Busy, _ => ?
+    }
+}
+
+pub fn WorkspaceStore.save_notes_batch(mut s: WorkspaceStore, items: [BatchNoteInput], now_ms: i64, only_empty: bool = false) needs { std.sys.Fs } fails { bsqlite.Error, RevisionConflict } {
+    s.db.transaction_immediate(|mut tx: bsqlite.Database| {
+        let empty = tx.query("SELECT id FROM notes LIMIT 1")?.is_empty()
+        if only_empty && !empty { return }
+        // A first import with distinct IDs needs neither revision lookups nor upserts.
+        let inserting = empty
+        if empty {
+            let ids = Set.new<str>()
+            for item in items {
+                if !ids.insert(std.text.lower(item.id)) { inserting = false; break }
+            }
+        }
+        let w = NoteWriter.open(mut tx, inserting)?
+        defer NoteWriter.close(move w, mut tx)?
+        for item in items {
+            let _ = w.write(mut tx, item.id, item.kind, item.title, item.body, item.updated_ms ?? now_ms, item.expected_rev)?
+        }
+    })?
+}
+
+pub fn validate_note_id(id: str) fails { bsqlite.Error } {
+    if id.is_empty() || id.len() > 240 || id.trim() != id { fail bsqlite.Error.Usage }
+    let start = true
+    let seg_len = 0u64
+    for i in 0..id.len() {
+        let c = id.byte(i)
+        if c < 32 || (start && (c == '.' || c == '/')) { fail bsqlite.Error.Usage }
+        match c {
+            '\\' | ':' | '*' | '?' | '"' | '<' | '>' | '|' => fail bsqlite.Error.Usage
+            _ => {}
+        }
+        if c == '/' {
+            if seg_len > 200 { fail bsqlite.Error.Usage }
+            seg_len = 0
+            start = true
+        } else {
+            seg_len += 1
+            start = false
+        }
+    }
+    if start || seg_len > 200 { fail bsqlite.Error.Usage }
+}
+
+pub fn WorkspaceStore.delete_note(mut s: WorkspaceStore, raw_id: str, expected_rev: Option<i64> = .None) -> i64 needs { std.sys.Fs } fails { bsqlite.Error, RevisionConflict } {
+    let id = canonical_note_id(raw_id)
+    validate_note_id(id)?
+    s.db.transaction_immediate(|mut tx: bsqlite.Database| -> i64 {
+        let key = bsqlite.OwnedVal.text(id)
+        let rows = tx.query_params("SELECT rev FROM notes WHERE id=?", [key.clone()])?
+        let .Some(row) = rows.get(0) else { fail bsqlite.Error.NotFound }
+        let rev = store_int(row, 0)?
+        if expected_rev is .Some(expected) && expected != rev { fail RevisionConflict { expected, actual: rev } }
+        let _ = tx.exec_params("DELETE FROM notes WHERE id=?", [key])?
+        rev
+    })?
+}
+
+priv fn store_task_counts(body: str) -> (u64, u64) {
+    let pending = 0u64
+    let done = 0u64
+    let i = 0u64
+    while i < body.len() {
+        while i < body.len() && (body.byte(i) == ' ' || body.byte(i) == '\t') { i += 1 }
+        if i + 5 <= body.len() && (body.byte(i) == '-' || body.byte(i) == '*') &&
+            body.byte(i + 1) == ' ' && body.byte(i + 2) == '[' && body.byte(i + 4) == ']' {
+            let mark = body.byte(i + 3)
+            if mark == ' ' || mark == '>' { pending += 1 }
+            if mark == 'x' || mark == 'X' { done += 1 }
+        }
+        i = (body.find_from("\n", i) ?? body.len()) + 1
+    }
+    (pending, done)
+}
+
+pub fn WorkspaceStore.workspace_watermark(mut s: WorkspaceStore) -> (u64, i64, i64, i64) needs { std.sys.Fs } fails { bsqlite.Error } {
+    let rows = s.db.query("SELECT COUNT(*),COALESCE(SUM(rev),0),COALESCE(MAX(updated_ms),0),COALESCE((SELECT MAX(id) FROM note_revisions),0) FROM notes")?
+    let row = rows.rows[0]
+    (store_int(row, 0)?.to_u64(), store_int(row, 1)?, store_int(row, 2)?, store_int(row, 3)?)
+}
+
+pub fn WorkspaceStore.all_notes(mut s: WorkspaceStore) -> Vec<StoredNote> needs { std.sys.Fs } fails { bsqlite.Error } {
+    let rows = s.db.query("SELECT id,kind,title,body,updated_ms,rev FROM notes ORDER BY updated_ms DESC,id ASC")?
+    let notes = Vec.with_capacity<StoredNote>(rows.len())
+    for row in rows.rows {
+        notes.push(StoredNote {
+            id: store_text(row, 0)?, kind: store_text(row, 1)?, title: store_text(row, 2)?,
+            body: store_text(row, 3)?, updated_ms: store_int(row, 4)?, rev: store_int(row, 5)?
+        })
+    }
+    notes
+}
+
+pub fn WorkspaceStore.list_notes(mut s: WorkspaceStore, kind_filter: Option<str>) -> Vec<NoteMeta> needs { std.sys.Fs } fails { bsqlite.Error } {
+    let rows = if kind_filter is .Some(kind) {
+        s.db.query_params("SELECT id,kind,title,updated_ms,rev,body FROM notes WHERE kind=? ORDER BY updated_ms DESC,id ASC", [bsqlite.OwnedVal.text(kind)])?
+    } else {
+        s.db.query("SELECT id,kind,title,updated_ms,rev,body FROM notes ORDER BY updated_ms DESC,id ASC")?
+    }
+    let notes = Vec.with_capacity<NoteMeta>(rows.len())
+    for row in rows.rows {
+        let (open_tasks, done_tasks) = store_task_counts(store_text(row, 5)?)
+        notes.push(NoteMeta {
+            id: store_text(row, 0)?, kind: store_text(row, 1)?, title: store_text(row, 2)?,
+            updated_ms: store_int(row, 3)?, rev: store_int(row, 4)?, open_tasks, done_tasks
+        })
+    }
+    notes
+}
+
+pub fn WorkspaceStore.list_revisions(mut s: WorkspaceStore, note_id: str) -> Vec<NoteRevision> needs { std.sys.Fs } fails { bsqlite.Error } {
+    let rows = s.db.query_params("SELECT id,rev,body,saved_ms FROM note_revisions WHERE note_id=? ORDER BY rev DESC", [bsqlite.OwnedVal.text(note_id)])?
+    let revisions = Vec.with_capacity<NoteRevision>(rows.len())
+    for row in rows.rows {
+        revisions.push(NoteRevision {
+            id: store_int(row, 0)?, note_id: note_id.clone(), rev: store_int(row, 1)?,
+            body: store_text(row, 2)?, saved_ms: store_int(row, 3)?
+        })
+    }
+    revisions
+}
+
+pub fn diff_revisions(old_body: str, new_body: str) -> str {
+    diff.format_unified(old_body, new_body, "before", "after", 3).to_str() ?? ""
+}
+
+pub fn WorkspaceStore.get_pref(mut s: WorkspaceStore, key: str) -> Option<str> needs { std.sys.Fs } fails { bsqlite.Error } {
+    let rows = s.db.query_params("SELECT value FROM prefs WHERE key=?", [bsqlite.OwnedVal.text(key)])?
+    let .Some(row) = rows.get(0) else { return .None }
+    .Some(store_text(row, 0)?)
+}
+
+pub fn WorkspaceStore.set_pref(mut s: WorkspaceStore, key: str, value: str) needs { std.sys.Fs } fails { bsqlite.Error } {
+    let _ = s.db.exec_params("INSERT INTO prefs(key,value) VALUES(?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value",
+        [bsqlite.OwnedVal.text(key), bsqlite.OwnedVal.text(value)])?
+}
+
+priv fn store_preview(body: str, query: str) -> str {
+    let pos = body.find(query) ?? 0u64
+    let start = if pos > 48 { body.floor_char_boundary(pos - 48) } else { 0u64 }
+    let end = body.floor_char_boundary(std.num.min(start + 160, body.len()))
+    body[start..end].clone().replace("\n", " ").trim()
+}
+
+pub fn WorkspaceStore.fts_search(mut s: WorkspaceStore, query: str, limit: u64) -> Vec<SearchHit> needs { std.sys.Fs } fails { bsqlite.Error } {
+    let literal = query.replace("\"", " ").replace("\0", " ").trim()
+    if literal.is_empty() || limit == 0 { return [] }
+    let phrase = "\"$literal\""
+    let cap = std.num.min(limit, std.i64.MAX.to_u64()).to_i64()
+    let rows = s.db.query_params(
+        "SELECT n.id,n.kind,n.title,n.body,CAST(-1000000 * bm25(notes_fts,4,1) AS INTEGER) AS score FROM notes_fts JOIN notes n ON n.rowid=notes_fts.rowid WHERE notes_fts MATCH ? ORDER BY score DESC,n.updated_ms DESC,n.id LIMIT ?",
+        [bsqlite.OwnedVal.text(phrase), .Int(cap)]
+    )?
+    let hits = Vec.with_capacity<SearchHit>(rows.len())
+    for row in rows.rows {
+        hits.push(SearchHit {
+            id: store_text(row, 0)?, kind: store_text(row, 1)?, title: store_text(row, 2)?,
+            snippet: store_preview(store_text(row, 3)?, literal), score: store_int(row, 4)?
+        })
+    }
+    hits
+}
+
+priv fn publish_file(path: str, data: [u8]) needs { std.sys.Fs } fails { std.sys.IoError } {
+    let tmp = "$path.tmp"
+    let fd = std.sys.Fs.open_mode_os(std.path.OsPath.from_str(tmp), .CreateNew, 384)?
+    errdefer { let _ = try std.sys.Fs.remove(tmp) }
+    let written = try {
+        std.sys.Fs.write_all(fd, data)?
+        std.sys.Fs.sync(fd, .Stable)?
+    }
+    std.sys.Fs.close(move fd)?
+    if written is .Err(e) { fail e }
+    std.sys.Fs.rename(tmp, path)?
+}
+
+pub fn WorkspaceStore.backup_copy(mut s: WorkspaceStore, dst_path: str) needs { std.sys.Fs } fails { bsqlite.Error } {
+    if s.path.is_empty() || dst_path.is_empty() || dst_path == s.path { fail bsqlite.Error.Usage }
+    if store_pragma(mut s.db, "PRAGMA wal_checkpoint(TRUNCATE)")? != 0 { fail bsqlite.Error.Busy }
+    let path = s.path.clone()
+    let bytes = s.db.transaction_immediate(|mut _tx: bsqlite.Database| -> Vec<u8> {
+        try {
+            if std.sys.Fs.exists(dst_path)? {
+                let dst = std.sys.Fs.stat(dst_path)?
+                if !(dst.kind is .File) { fail bsqlite.Error.Usage }
+                for suffix in ["", "-wal", "-shm", "-journal"] {
+                    let file = "$path$suffix"
+                    if std.sys.Fs.exists(file)? && std.sys.Fs.stat(file)?.file_id() == dst.file_id() {
+                        fail bsqlite.Error.Usage
+                    }
+                }
+            }
+            if std.sys.Fs.exists("$dst_path-wal")? || std.sys.Fs.exists("$dst_path-shm")? || std.sys.Fs.exists("$dst_path-journal")? {
+                fail bsqlite.Error.Busy
+            }
+            std.sys.Fs.read(path)?
+        } catch { std.sys.IoError { .. } => fail bsqlite.Error.Io, _ => ? }
+    })?
+    try { publish_file(dst_path, bytes.view_of())? } catch { _ => fail bsqlite.Error.Io }
+}
+
+priv fn markdown_destination(dir: str, id: str) -> str needs { std.sys.Fs } fails { bsqlite.Error } {
+    validate_note_id(id)?
+    let parts = id.split("/")
+    let path = dir.clone()
+    try {
+        for i in 0..parts.len() - 1 {
+            path.push("/")
+            path.push(parts[i])
+            if !std.sys.Fs.exists(path)? { std.sys.Fs.make_dir_all(path)? }
+            if !(std.sys.Fs.stat(path)?.kind is .Dir) { fail bsqlite.Error.Usage }
+        }
+    } catch { std.sys.IoError { .. } => fail bsqlite.Error.Io, _ => ? }
+    "$dir/$id.md"
+}
+
+pub fn WorkspaceStore.export_markdown_dir(mut s: WorkspaceStore, dir: str) -> u64 needs { std.sys.Fs } fails { bsqlite.Error } {
+    if dir.is_empty() { fail bsqlite.Error.Usage }
+    try { std.sys.Fs.make_dir_all(dir)? } catch { _ => fail bsqlite.Error.Io }
+    let rows = s.db.query("SELECT id,body FROM notes ORDER BY id")?
+    let ids = Set.new<str>()
+    for row in rows.rows {
+        if !ids.insert(std.text.lower(store_text(row, 0)?)) { fail bsqlite.Error.Usage }
+    }
+    for row in rows.rows {
+        let path = markdown_destination(dir, store_text(row, 0)?)?
+        let body = store_text(row, 1)?
+        try { publish_file(path, body)? } catch { _ => fail bsqlite.Error.Io }
+    }
+    rows.len()
+}
+
+priv fn import_folder(mut items: Vec<BatchNoteInput>, mut ids: Set<str>, path: str, prefix: str, root_ok: bool) needs { std.sys.Fs } fails { bsqlite.Error } {
+    try {
+        let meta = if root_ok { std.sys.Fs.stat(path)? } else { std.sys.Fs.lstat(path)? }
+        if !(meta.kind is .Dir) { return }
+        for entry in std.sys.Fs.list(path)? {
+            let name = entry.name
+            if name.starts_with(".") { continue }
+            if entry.kind is .Dir {
+                import_folder(mut items, mut ids, "$path/$name", "$prefix$name/", false)?
+            } else if entry.kind is .File && name.ends_with(".md") {
+                let stem = name[0..name.len() - 3].clone()
+                let id = canonical_note_id("$prefix$stem")
+                validate_note_id(id)?
+                if !ids.insert(std.text.lower(id)) { fail bsqlite.Error.Usage }
+                let kind = if id.starts_with("daily/") { "daily" } else if id.starts_with("projects/") { "project" } else { "note" }
+                let body = std.sys.Fs.read_text("$path/$name")?
+                let title = if body.starts_with("# ") {
+                    let end = body.find("\n") ?? body.len()
+                    body[2..end].clone().trim()
+                } else { stem.clone() }
+                items.push(BatchNoteInput { id, kind, title, body })
+            }
+        }
+    } catch {
+        std.sys.IoError { .. } => fail bsqlite.Error.Io,
+        std.Malformed => fail bsqlite.Error.Mismatch,
+        _ => ?
+    }
+}
+
+pub fn WorkspaceStore.import_markdown_dir(mut s: WorkspaceStore, dir: str, now_ms: i64) -> u64 needs { std.sys.Fs } fails { bsqlite.Error } {
+    if dir.is_empty() { fail bsqlite.Error.Usage }
+    let root = try { std.sys.Fs.resolve(dir)? } catch { std.sys.IoError { .. } => fail bsqlite.Error.Io }
+    let items = Vec.new<BatchNoteInput>()
+    let ids = Set.new<str>()
+    import_folder(mut items, mut ids, root, "", true)?
+    s.save_notes_batch(items.view_of(), now_ms) catch {
+        RevisionConflict { .. } => fail bsqlite.Error.Busy, _ => ?
+    }
+    items.len()
+}
+
+pub fn WorkspaceStore.seed_demo_workspace(mut s: WorkspaceStore, today_iso: str, yesterday_iso: str, tomorrow_iso: str, now_ms: i64) needs { std.sys.Fs } fails { bsqlite.Error } {
+    if !s.db.query("SELECT id FROM notes LIMIT 1")?.is_empty() { return }
+    let items = [
+        BatchNoteInput { id: "daily/$yesterday_iso", kind: "daily", title: yesterday_iso.clone(), updated_ms: .Some(now_ms - 4),
+            body: "# $yesterday_iso\n\n- [x] 09:00-09:45 Walk the river trail #outside\n- [x] 11:00-12:00 Pick three photos for [[Field Notes]]\n\nThe path by the old mill is quiet before ten.\n" },
+        BatchNoteInput { id: "projects/River Guide", kind: "project", title: "River Guide", updated_ms: .Some(now_ms - 3),
+            body: "# River Guide\n\nA pocket map for a slow Saturday by the water.\n\n## Planning\n- [ ] Sketch the ferry landing #design\n- [ ] Choose a paper stock\n\n## Active\n- [ ] Proof the route against [[Field Notes]] #design\n- [ ] Draw the trail markers\n\n## Waiting\n- [ ] Confirm the café hours with @maya\n\n## Done\n- [x] Scout the footbridge #outside\n- [x] Photograph the old mill\n" },
+        BatchNoteInput { id: "notes/Field Notes", kind: "note", title: "Field Notes", updated_ms: .Some(now_ms - 2),
+            body: "# Field Notes\n\nStart at the old mill, cross the footbridge and turn left at the fig tree. The last ferry leaves at five.\n\nBring the blue pencil for [[River Guide]]. #outside\n" },
+        BatchNoteInput { id: "daily/$tomorrow_iso", kind: "daily", title: tomorrow_iso.clone(), updated_ms: .Some(now_ms - 1),
+            body: "# $tomorrow_iso\n\n- [ ] 08:00-09:00 Take the ferry with @maya #outside\n- [ ] 10:30-11:15 Review the [[River Guide]] proof\n" },
+        BatchNoteInput { id: "daily/$today_iso", kind: "daily", title: today_iso.clone(), updated_ms: .Some(now_ms),
+            body: "# $today_iso\n\n## Today\n- [x] 08:00-08:30 Coffee and a walk #outside\n- [ ] 09:00-10:30 Draw the route for [[River Guide]] #design\n- [ ] 11:00-11:30 Review the map with @maya\n- [ ] 14:00-15:00 Send a proof to the printer #errands\n- [ ] 17:30-18:15 Cycle home along the river\n\n## Notes\nAdd the ferry stop from [[Field Notes]]. Leave room for a sketch of the old mill.\n" },
+    ]
+    s.save_notes_batch(items, now_ms, true) catch {
+        RevisionConflict { .. } => fail bsqlite.Error.Busy, _ => ?
+    }
+}

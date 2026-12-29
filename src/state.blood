@@ -1,0 +1,181 @@
+namespace daymark
+
+@derive(Copy, Eq, Show)
+pub enum EditorMode { Edit, Read }
+
+@derive(Copy, Eq, Show)
+pub enum RailTab { Timeline, Outline }
+
+pub enum Msg {
+    ToggleReadMode
+    SetEditorMode(EditorMode)
+    ToggleLivePreview
+    BrowseRef(str)
+    Day(DayDate)
+    Offset(i64)
+    Month(bool)
+    Open(str)
+    NewNote
+    Input(str)
+    Copy
+    Cut
+    Paste
+    Edit(ui.KeyIn, bool)
+    WordMove(bool, bool)
+    WordDelete(bool)
+    DocEdge(bool, bool)
+    PageMove(i64, bool)
+    Cursor(Pos, bool)
+    EditorDown(Pos, bool)
+    SelectWord(Pos)
+    SelectLine(u64)
+    EditorDrag(Pos)
+    EditorUp
+    Toggle(u64)
+    Link(str)
+    AcceptLink(u64)
+    CloseLinkPopup
+    Scroll(f32, f32)
+    SetScroll(f32)
+    Drag(TimelineDrag)
+    FinishDrag(TimelineDrag)
+    Drop
+    Palette
+    Query(str)
+    Choose(u64)
+    OpenFind
+    FindQuery(str)
+    FindStep(i64)
+    CloseFind
+    OpenRename
+    RenameText(str)
+    SubmitRename
+    JumpLine(u64)
+    SetRailTab(RailTab)
+    NavBack
+    NavForward
+    History
+    Revision(u64)
+    Restore
+    Dismiss
+    View(MainView)
+    Filter(TaskFilter)
+    Person(str)
+    Task(str, u64, TaskEdit)
+    Themes
+    Capture
+    CaptureText(str)
+    SubmitCapture
+    Theme
+    ApplyTheme(u64)
+    Sidebar
+    SidebarResize(ui.DragKind, f32)
+    Save
+    Export
+    Backup
+    Quit
+}
+
+pub enum ReduceEffect {
+    None
+    SaveActive
+    CopyClipboard(str)
+    PasteClipboard
+    Task(str, u64, TaskEdit)
+    Capture(str)
+    OpenNote(str)
+    CreateNewNote
+    RenameNote(str)
+    LoadRevisions
+    ExportMd
+    BackupDb
+    Quit
+}
+
+pub struct AppState {
+    pub today: DayDate
+    pub selected_date: DayDate
+    pub cal_year: i32
+    pub cal_month: u8
+    pub active_note_id: str
+    pub active_note_kind: str = "daily"
+    pub active_note_title: str
+    pub editor: EditorBuf
+    pub editor_mode: EditorMode = .Edit
+    pub live_preview: bool = true
+    pub editor_selecting: bool = false
+    pub editor_scroll_y: f32 = 0.0
+    pub reader_scroll_line: Option<u64> = .None
+    pub pending_jump_line: Option<u64> = .None
+    pub viewport_w: f32 = 698.0
+    pub viewport_h: f32 = 620.0
+    pub parsed_lines: Vec<ParsedLine> = []
+    pub is_fenced: Vec<bool> = []
+    pub parsed_rev: u64 = std.u64.MAX
+    pub summary: NoteSummary = NoteSummary {}
+    pub outline: Vec<OutlineItem> = []
+    pub placed_blocks: Vec<PlacedBlock> = []
+    pub timeline_cfg: TimelineConfig = TimelineConfig { hour_height_pt: 76.0 }
+    pub timeline_drag: TimelineDrag = .Idle
+    pub rail_tab: RailTab = .Timeline
+    pub month_grid: MonthGrid
+    pub day_glyphs: Map<str, (u64, u64)> = Map.new<str, (u64, u64)>()
+    pub notes: Vec<NoteMeta> = []
+    pub search_docs: Vec<SearchDoc> = []
+    pub active_rev: i64 = 0
+    pub main_view: MainView = .Editor
+    pub task_filter: TaskFilter = .All
+    pub person: str = ""
+    pub capture_text: str = ""
+    pub rename_text: str = ""
+    pub plans: Vec<PlanDoc> = []
+    pub overlay: Overlay = .Closed
+    pub palette_query: str = ""
+    pub palette_results: Vec<SearchResult> = []
+    pub palette_selected: u64 = 0
+    pub find_open: bool = false
+    pub find_query: str = ""
+    pub find_matches: Vec<FindMatch> = []
+    pub find_idx: u64 = 0
+    pub link_popup_open: bool = false
+    pub link_popup_start: u64 = 0
+    pub link_popup_query: str = ""
+    pub link_popup_items: Vec<LinkCandidate> = []
+    pub link_popup_idx: u64 = 0
+    pub nav_back: Vec<(str, u64)> = []
+    pub nav_forward: Vec<(str, u64)> = []
+    pub nav_skip_record: bool = false
+    pub loaded_images: Map<str, LoadedImage> = Map.new<str, LoadedImage>()
+    pub matcher: fuzzy.Matcher = fuzzy.Matcher.new(.Smart)
+    pub revisions: Vec<NoteRevision> = []
+    pub selected_rev_idx: u64 = 0
+    pub can_restore: bool = false
+    pub rev_diff_text: str = ""
+    pub themes: Vec<LoadedTheme> = builtin_catalog()
+    pub theme_idx: u64 = 0
+    pub sidebar_open: bool = true
+    pub sidebar_w: f32 = 220.0
+    pub sidebar_drag_base: f32 = 220.0
+    pub prefs_dirty: bool = false
+    pub status_msg: str = ""
+    pub dirty_since_save: bool = false
+    pub now_min: u16 = 0
+    pub ui_rev: u64 = 0
+    pub workspace_mark: (u64, i64, i64, i64)
+    pub notes_rev: u64 = 0
+    pub pending: Vec<ReduceEffect> = []
+}
+
+pub fn push_effect(mut st: AppState, move effect: ReduceEffect) {
+    if !(effect is .None) { st.pending.push(move effect) }
+}
+
+pub fn AppState.new(today: DayDate, body: str) -> AppState {
+    let st = AppState {
+        today, workspace_mark: (0, 0, 0, 0), selected_date: today, cal_year: today.year, cal_month: today.month,
+        active_note_id: note_id(today), active_note_title: format_iso(today),
+        editor: EditorBuf.from_text(body), month_grid: month_grid(today.year, today.month, today)
+    }
+    sync_derived(mut st)
+    st
+}

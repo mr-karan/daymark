@@ -1,0 +1,19 @@
+namespace daymark
+
+pub fn expand_template(tmpl: str, title: str, date: DayDate) -> str {
+    tmpl
+        .replace("{{date}}", format_iso(date))
+        .replace("{{title}}", title)
+        .replace("{{weekday}}", weekday_name(date))
+        .replace("{{week}}", "${iso_week(date).week}")
+}
+
+pub fn load_template(mut db: WorkspaceStore, home: str, kind: str) -> Option<str> needs { std.sys.Fs } {
+    if (try db.get_note("templates/$kind")) is .Ok(.Some(note)) {
+        return .Some(note.body)
+    }
+    if home.is_empty() { return .None }
+    let path = "$home/templates/$kind.md"
+    let text: Option<str> = try std.sys.Fs.read_text(path)
+    text
+}

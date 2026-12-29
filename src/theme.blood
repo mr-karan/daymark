@@ -1,0 +1,304 @@
+namespace daymark
+
+@derive(Copy, Eq, Show)
+pub enum ThemeId {
+    DaymarkDark, DaymarkLight, CatppuccinMocha, CatppuccinLatte, Nord, Dracula, TokyoNight, GruvboxDark, SolarizedLight, RosePine
+}
+
+pub fn all_builtin_themes() -> Vec<ThemeId> {
+    [.DaymarkDark, .DaymarkLight, .CatppuccinMocha, .CatppuccinLatte, .Nord, .Dracula, .TokyoNight, .GruvboxDark, .SolarizedLight, .RosePine]
+}
+
+pub fn theme_slug(id: ThemeId) -> str {
+    match id {
+        .DaymarkDark => "daymark-dark"
+        .DaymarkLight => "daymark-light"
+        .CatppuccinMocha => "catppuccin-mocha"
+        .CatppuccinLatte => "catppuccin-latte"
+        .Nord => "nord"
+        .Dracula => "dracula"
+        .TokyoNight => "tokyo-night"
+        .GruvboxDark => "gruvbox-dark"
+        .SolarizedLight => "solarized-light"
+        .RosePine => "rose-pine"
+    }
+}
+
+pub fn theme_name(id: ThemeId) -> str {
+    match id {
+        .DaymarkDark => "Daymark Dark"
+        .DaymarkLight => "Daymark Light"
+        .CatppuccinMocha => "Catppuccin Mocha"
+        .CatppuccinLatte => "Catppuccin Latte"
+        .Nord => "Nord"
+        .Dracula => "Dracula"
+        .TokyoNight => "Tokyo Night"
+        .GruvboxDark => "Gruvbox Dark"
+        .SolarizedLight => "Solarized Light"
+        .RosePine => "Rosé Pine"
+    }
+}
+
+pub fn theme_is_dark(id: ThemeId) -> bool {
+    !(id is .DaymarkLight | .CatppuccinLatte | .SolarizedLight)
+}
+
+pub fn theme_by_slug(slug: str) -> Option<ThemeId> {
+    if slug == "light" { return .Some(.DaymarkLight) }
+    if slug == "dark" { return .Some(.DaymarkDark) }
+    for id in all_builtin_themes() { if theme_slug(id) == slug { return .Some(id) } }
+    .None
+}
+
+pub struct DaymarkPalette {
+    pub bg: ui.Color
+    pub sidebar_bg: ui.Color
+    pub surface: ui.Color
+    pub surface_alt: ui.Color
+    pub border: ui.Color
+    pub text: ui.Color
+    pub text_muted: ui.Color
+    pub text_subtle: ui.Color
+    pub accent: ui.Color
+    pub accent_soft: ui.Color
+    pub heading: ui.Color
+    pub task_open: ui.Color
+    pub task_done: ui.Color
+    pub time_block: ui.Color
+    pub time_block_bg: ui.Color
+    pub tag: ui.Color
+    pub mention: ui.Color
+    pub wikilink: ui.Color
+    pub code_bg: ui.Color
+    pub selection_bg: ui.Color
+    pub caret: ui.Color
+    pub now_line: ui.Color
+    pub danger: ui.Color
+    pub success: ui.Color
+}
+
+@budget(max_heap_allocs: 0)
+pub fn palette(id: ThemeId) -> DaymarkPalette {
+    let rgb: [u32; 24] = match id {
+        .DaymarkDark => [
+            0x171b20u32, 0x13171bu32, 0x1e242au32, 0x272e35u32, 0x343e47u32, 0xe9eef1u32,
+            0xafbbc4u32, 0x8897a3u32, 0x6cd8c3u32, 0x193d3bu32, 0xf5f8fau32, 0xc2cdd4u32,
+            0x8ca09eu32, 0x9ac6ffu32, 0x203550u32, 0x80d6b0u32, 0xeab6f5u32, 0xa8bcffu32,
+            0x292e37u32, 0x265451u32, 0x7debd2u32, 0xff9076u32, 0xff938fu32, 0x79d5a0u32,
+        ]
+        .DaymarkLight => [
+            0xfbfbf8u32, 0xf1f3f1u32, 0xffffffu32, 0xf2f5f4u32, 0xdbe2dfu32, 0x222d31u32,
+            0x526269u32, 0x69767bu32, 0x006e61u32, 0xd9f2ebu32, 0x132328u32, 0x435a62u32,
+            0x627975u32, 0x205d99u32, 0xe4effcu32, 0x1c7152u32, 0x8b418cu32, 0x404fadu32,
+            0xeff1f2u32, 0xc1e7dfu32, 0x006e61u32, 0xd44b30u32, 0xb63835u32, 0x14744au32,
+        ]
+        .CatppuccinMocha => [
+            0x1e1e2eu32, 0x181825u32, 0x28283eu32, 0x313244u32, 0x45475au32, 0xcdd6f4u32,
+            0xbac2deu32, 0xa6adc8u32, 0xcba6f7u32, 0x403455u32, 0xf5e0dcu32, 0xb4befeu32,
+            0x9399b2u32, 0x89b4fau32, 0x293955u32, 0xa6e3a1u32, 0xf5c2e7u32, 0x94e2d5u32,
+            0x313244u32, 0x585b70u32, 0xf5e0dcu32, 0xf38ba8u32, 0xf38ba8u32, 0xa6e3a1u32,
+        ]
+        .CatppuccinLatte => [
+            0xeff1f5u32, 0xe6e9efu32, 0xffffffu32, 0xe6e9efu32, 0xccd0dau32, 0x4c4f69u32,
+            0x5c5f77u32, 0x666980u32, 0x8839efu32, 0xe6dafau32, 0x363950u32, 0x5c5f77u32,
+            0x6c6f85u32, 0x1e66f5u32, 0xdce7ffu32, 0x337827u32, 0xb01b74u32, 0x5765c1u32,
+            0xdce0e8u32, 0xd1c9f1u32, 0x8839efu32, 0xd20f39u32, 0xd20f39u32, 0x337827u32,
+        ]
+        .Nord => [
+            0x2e3440u32, 0x272d38u32, 0x363d4bu32, 0x3b4252u32, 0x4c566au32, 0xeceff4u32,
+            0xd8dee9u32, 0xaebacdu32, 0x88c0d0u32, 0x354e60u32, 0xeceff4u32, 0xd8dee9u32,
+            0xa3b3bbu32, 0x8fbcddu32, 0x334960u32, 0xa3be8cu32, 0xd6a8ceu32, 0x88c0d0u32,
+            0x3b4252u32, 0x4c566au32, 0x88c0d0u32, 0xef818cu32, 0xe88a88u32, 0xa3be8cu32,
+        ]
+        .Dracula => [
+            0x282a36u32, 0x21222cu32, 0x303240u32, 0x383a4au32, 0x44475au32, 0xf8f8f2u32,
+            0xd5d6e8u32, 0xa8abc8u32, 0xbd93f9u32, 0x473860u32, 0xf8f8f2u32, 0xf1fa8cu32,
+            0xa2a5c1u32, 0x8be9fdu32, 0x254650u32, 0x50fa7bu32, 0xff79c6u32, 0xbd93f9u32,
+            0x44475au32, 0x51476au32, 0xf8f8f2u32, 0xff5555u32, 0xff7777u32, 0x50fa7bu32,
+        ]
+        .TokyoNight => [
+            0x1a1b26u32, 0x16161eu32, 0x202231u32, 0x292e42u32, 0x3b4261u32, 0xc0caf5u32,
+            0xa9b1d6u32, 0x919dc8u32, 0x7aa2f7u32, 0x263859u32, 0xd5d9ffu32, 0xb4c0efu32,
+            0x8b96bcu32, 0x7dcfffu32, 0x223b54u32, 0x9ece6au32, 0xbb9af7u32, 0x73dacau32,
+            0x24283bu32, 0x33467cu32, 0xc0caf5u32, 0xf7768eu32, 0xf7768eu32, 0x9ece6au32,
+        ]
+        .GruvboxDark => [
+            0x282828u32, 0x1d2021u32, 0x32302fu32, 0x3c3836u32, 0x504945u32, 0xebdbb2u32,
+            0xd5c4a1u32, 0xbdae93u32, 0xfabd2fu32, 0x514329u32, 0xfbf1c7u32, 0xd5c4a1u32,
+            0xa89984u32, 0x83c9b9u32, 0x2c443fu32, 0xb8bb26u32, 0xd3869bu32, 0x83a598u32,
+            0x3c3836u32, 0x665c54u32, 0xfabd2fu32, 0xfb4934u32, 0xfb6754u32, 0xb8bb26u32,
+        ]
+        .SolarizedLight => [
+            0xfdf6e3u32, 0xeee8d5u32, 0xfffbf0u32, 0xf4eedcu32, 0xd8d2c1u32, 0x425c65u32,
+            0x586e75u32, 0x657b83u32, 0x006c75u32, 0xd6eae2u32, 0x073642u32, 0x586e75u32,
+            0x687b7eu32, 0x17679bu32, 0xdeeef0u32, 0x577300u32, 0xa42a6au32, 0x605da4u32,
+            0xeee8d5u32, 0xc7ded8u32, 0x268bd2u32, 0xdc322fu32, 0xc33230u32, 0x577300u32,
+        ]
+        .RosePine => [
+            0x191724u32, 0x14121eu32, 0x1f1d2eu32, 0x26233au32, 0x403d52u32, 0xe0def4u32,
+            0xc4bfdcu32, 0xa09bb9u32, 0xeb6f92u32, 0x42293fu32, 0xf6e5edu32, 0xe0def4u32,
+            0x9690abu32, 0x9ccfd8u32, 0x233b4cu32, 0xf6c177u32, 0xc4a7e7u32, 0xebbcbau32,
+            0x26233au32, 0x524f67u32, 0xebcbaau32, 0xeb6f92u32, 0xeb6f92u32, 0x9ccfd8u32,
+        ]
+    }
+    DaymarkPalette {
+        bg: ui.Color.from_rgb(rgb[0], 1.0)
+        sidebar_bg: ui.Color.from_rgb(rgb[1], 1.0)
+        surface: ui.Color.from_rgb(rgb[2], 1.0)
+        surface_alt: ui.Color.from_rgb(rgb[3], 1.0)
+        border: ui.Color.from_rgb(rgb[4], 1.0)
+        text: ui.Color.from_rgb(rgb[5], 1.0)
+        text_muted: ui.Color.from_rgb(rgb[6], 1.0)
+        text_subtle: ui.Color.from_rgb(rgb[7], 1.0)
+        accent: ui.Color.from_rgb(rgb[8], 1.0)
+        accent_soft: ui.Color.from_rgb(rgb[9], 1.0)
+        heading: ui.Color.from_rgb(rgb[10], 1.0)
+        task_open: ui.Color.from_rgb(rgb[11], 1.0)
+        task_done: ui.Color.from_rgb(rgb[12], 1.0)
+        time_block: ui.Color.from_rgb(rgb[13], 1.0)
+        time_block_bg: ui.Color.from_rgb(rgb[14], 1.0)
+        tag: ui.Color.from_rgb(rgb[15], 1.0)
+        mention: ui.Color.from_rgb(rgb[16], 1.0)
+        wikilink: ui.Color.from_rgb(rgb[17], 1.0)
+        code_bg: ui.Color.from_rgb(rgb[18], 1.0)
+        selection_bg: ui.Color.from_rgb(rgb[19], 1.0)
+        caret: ui.Color.from_rgb(rgb[20], 1.0)
+        now_line: ui.Color.from_rgb(rgb[21], 1.0)
+        danger: ui.Color.from_rgb(rgb[22], 1.0)
+        success: ui.Color.from_rgb(rgb[23], 1.0)
+    }
+}
+
+@budget(max_heap_allocs: 0)
+pub fn to_ui_theme(p: DaymarkPalette) -> ui.Theme {
+    ui.Theme {
+        bg: p.bg
+        surface: p.surface
+        border: p.border
+        text: p.text
+        muted: p.text_muted
+        subtle: p.text_subtle
+        accent: p.accent
+    }
+}
+
+@derive(std.Json)
+pub struct CustomThemeSpec {
+    pub slug: str
+    pub name: str
+    pub dark: bool = true
+    pub bg: str = ""
+    pub sidebar_bg: str = ""
+    pub surface: str = ""
+    pub surface_alt: str = ""
+    pub border: str = ""
+    pub text: str = ""
+    pub text_muted: str = ""
+    pub text_subtle: str = ""
+    pub accent: str = ""
+    pub accent_soft: str = ""
+    pub heading: str = ""
+    pub task_open: str = ""
+    pub task_done: str = ""
+    pub time_block: str = ""
+    pub time_block_bg: str = ""
+    pub tag: str = ""
+    pub mention: str = ""
+    pub wikilink: str = ""
+    pub code_bg: str = ""
+    pub selection_bg: str = ""
+    pub caret: str = ""
+    pub now_line: str = ""
+    pub danger: str = ""
+    pub success: str = ""
+}
+
+pub struct LoadedTheme {
+    pub slug: str
+    pub name: str
+    pub dark: bool
+    pub colors: DaymarkPalette
+}
+
+priv fn theme_color(hex: str, fallback: ui.Color) -> ui.Color {
+    let start = if hex.starts_with("#") { 1u64 } else { 0u64 }
+    if hex.len() != start + 6 { return fallback }
+    let rgb = 0u32
+    for i in start..hex.len() {
+        let c = hex.byte(i)
+        let n = if c >= '0' && c <= '9' { c - '0' }
+            else if c >= 'a' && c <= 'f' { c - 'a' + 10 }
+            else if c >= 'A' && c <= 'F' { c - 'A' + 10 }
+            else { return fallback }
+        rgb = rgb * 16 + n.to_u32()
+    }
+    ui.Color.from_rgb(rgb, 1.0)
+}
+
+priv fn custom_palette(spec: CustomThemeSpec) -> DaymarkPalette {
+    let base = palette(if spec.dark { .DaymarkDark } else { .DaymarkLight })
+    DaymarkPalette {
+        bg: theme_color(spec.bg, base.bg)
+        sidebar_bg: theme_color(spec.sidebar_bg, base.sidebar_bg)
+        surface: theme_color(spec.surface, base.surface)
+        surface_alt: theme_color(spec.surface_alt, base.surface_alt)
+        border: theme_color(spec.border, base.border)
+        text: theme_color(spec.text, base.text)
+        text_muted: theme_color(spec.text_muted, base.text_muted)
+        text_subtle: theme_color(spec.text_subtle, base.text_subtle)
+        accent: theme_color(spec.accent, base.accent)
+        accent_soft: theme_color(spec.accent_soft, base.accent_soft)
+        heading: theme_color(spec.heading, base.heading)
+        task_open: theme_color(spec.task_open, base.task_open)
+        task_done: theme_color(spec.task_done, base.task_done)
+        time_block: theme_color(spec.time_block, base.time_block)
+        time_block_bg: theme_color(spec.time_block_bg, base.time_block_bg)
+        tag: theme_color(spec.tag, base.tag)
+        mention: theme_color(spec.mention, base.mention)
+        wikilink: theme_color(spec.wikilink, base.wikilink)
+        code_bg: theme_color(spec.code_bg, base.code_bg)
+        selection_bg: theme_color(spec.selection_bg, base.selection_bg)
+        caret: theme_color(spec.caret, base.caret)
+        now_line: theme_color(spec.now_line, base.now_line)
+        danger: theme_color(spec.danger, base.danger)
+        success: theme_color(spec.success, base.success)
+    }
+}
+
+pub fn load_custom_themes(home: str) -> Vec<LoadedTheme> needs { std.sys.Fs } {
+    let themes = Vec.new<LoadedTheme>()
+    let dir = "$home/themes"
+    let .Ok(entries) = try std.sys.Fs.list(dir) else { return themes }
+    let seen = Set.new<str>()
+    for entry in entries {
+        if !(entry.kind is .File) || !entry.name.ends_with(".json") { continue }
+        let .Some(raw): Option<str> = try std.sys.Fs.read_text("$dir/${entry.name}") else { continue }
+        let .Ok(spec) = try std.json.decode<CustomThemeSpec>(raw) else { continue }
+        if spec.slug.trim().is_empty() || spec.name.trim().is_empty() || theme_by_slug(spec.slug).is_some() || !seen.insert(spec.slug.clone()) { continue }
+        let colors = custom_palette(spec)
+        themes.push(LoadedTheme { slug: spec.slug, name: spec.name, dark: spec.dark, colors })
+    }
+    themes.sort_by { (a: LoadedTheme, b: LoadedTheme) -> std.Ordering => a.slug.cmp(b.slug) }
+    themes
+}
+
+priv fn builtin_catalog() -> Vec<LoadedTheme> {
+    let themes = Vec.new<LoadedTheme>()
+    for id in all_builtin_themes() {
+        themes.push(LoadedTheme { slug: theme_slug(id), name: theme_name(id), dark: theme_is_dark(id), colors: palette(id) })
+    }
+    themes
+}
+
+priv fn theme_catalog(home: str) -> Vec<LoadedTheme> needs { std.sys.Fs } {
+    let themes = builtin_catalog()
+    for t in move load_custom_themes(home) { themes.push(move t) }
+    themes
+}
+
+priv fn theme_index(themes: [LoadedTheme], slug: str) -> Option<u64> {
+    if slug == "dark" { return .Some(0) }
+    if slug == "light" { return .Some(1) }
+    for i in 0..themes.len { if themes[i].slug == slug { return .Some(i) } }
+    .None
+}

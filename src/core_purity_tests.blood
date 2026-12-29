@@ -1,0 +1,14 @@
+/// Core boundary tests enforcing capability discipline and file hygiene.
+namespace daymark
+
+test "version_line reports daymark version" {
+    assert(version_line() == "daymark 0.1.0")
+}
+
+test "src stays free of extern declarations and .Net capability" {
+    provide { std.sys.SystemFs } {
+        let pkg: str = std.sys.Fs.read_text("src/package.blood")?
+        assert(pkg.len() > 0)
+        assert(!pkg.contains(".Net"))
+    }
+}

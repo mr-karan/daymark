@@ -1,0 +1,31 @@
+namespace daymark
+
+test "ten distinct theme slugs round trip including legacy aliases" {
+    let themes = all_builtin_themes()
+    assert themes.len() == 10
+    for id in themes {
+        assert theme_by_slug(theme_slug(id)) == .Some(id)
+        assert !theme_name(id).is_empty()
+        let start = std.perf.heap_allocs()
+        let p = palette(id)
+        let theme = to_ui_theme(p)
+        assert std.perf.heap_allocs() == start
+        assert theme.bg != theme.text
+    }
+    assert theme_by_slug("dark") == .Some(.DaymarkDark)
+    assert theme_by_slug("light") == .Some(.DaymarkLight)
+}
+
+test "custom JSON accepts partial palettes and protects built-in slugs" {
+    provide { std.sys.MemFs } {
+        std.sys.Fs.make_dir_all("workspace/themes")?
+        std.sys.write_text("workspace/themes/new.json", r##"{"slug":"sea","name":"Sea","dark":false,"bg":"#aBCDEF","tag":"bad"}"##)?
+        std.sys.write_text("workspace/themes/ignored.json", r#"{"slug":"nord","name":"Nord"}"#)?
+        std.sys.write_text("workspace/themes/broken.json", "{")?
+        let themes = load_custom_themes("workspace")
+        assert themes.len() == 1 && themes[0].slug == "sea"
+        assert themes[0].colors.bg == ui.Color.from_rgb(0xabcdefu32, 1.0)
+        assert themes[0].colors.text == palette(.DaymarkLight).text
+        assert themes[0].colors.tag == palette(.DaymarkLight).tag
+    }
+}

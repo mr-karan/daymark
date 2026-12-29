@@ -1,0 +1,42 @@
+namespace daymark
+
+priv fn theme_picker(st: AppState, mut v: ui.View<Msg>, p: DaymarkPalette) {
+    let track = ui.GridTrack.fr(1.0)
+    v.scroll("catalog", ui.Box.fill()) { mut v =>
+        v.grid("swatches", ui.Box { gap: 12.0 }, [track, track, track]) { mut v =>
+            for i in 0..st.themes.len() {
+                let theme = st.themes[i]
+                let colors = theme.colors
+                let selected = i == st.theme_idx
+                let border = if selected { p.accent } else { p.border }
+                v.col_ix(i, ui.Box {
+                    h: .Fixed(98.0), gap: 12.0, pad: ui.Insets.all(14.0),
+                    style: v.style(ui.Style { bg: .Some(colors.bg), radius: 12.0, border: .Some(border), border_w: if selected { 2.0 } else { 1.0 } })
+                }) { mut v =>
+                    v.row("name", ui.Box { align: .Center }) { mut v =>
+                        v.text_box("title", theme.name, .Fill, .Fixed(22.0), label_style(mut v, colors.heading, 15.0, ui.FACE_SEMIBOLD))
+                        if selected { symbol(mut v, "checkmark.circle.fill", colors.accent) }
+                    }
+                    v.row("colors", ui.Box { h: .Fixed(32.0), gap: 6.0 }) { mut v =>
+                        let samples = [colors.bg, colors.surface, colors.accent, colors.tag, colors.time_block]
+                        for j in 0..samples.len() {
+                            v.rect("s$j", ui.Box { h: .Fill, style: v.style(ui.Style { bg: .Some(samples[j]), border: .Some(colors.border), border_w: 1.0, radius: 6.0 }) })
+                        }
+                    }
+                }
+                v.on_click(.ApplyTheme(i))
+            }
+        }
+    }
+}
+
+priv fn capture_field(st: AppState, mut v: ui.View<Msg>, p: DaymarkPalette) {
+    let style = v.style(ui.Style {
+        bg: .Some(p.bg), color: .Some(p.text), caret_ink: .Some(p.accent), radius: 8.0,
+        border: .Some(p.accent), border_w: 1.0, font: ui.Font.sized(16.0, ui.FACE_REGULAR)
+    })
+    v.field("query", "Add a task to Today", st.capture_text, ui.FieldSpec { style, h: .Fixed(44.0) }) { move text => .CaptureText(move text) }
+    v.on_key(.Enter, ui.Mods {}, .SubmitCapture)
+    v.on_key(.Escape, ui.Mods {}, .Dismiss)
+    v.text("help", "↩  Add to Today        esc  Cancel", label_style(mut v, p.text_muted, 12.0, ui.FACE_MEDIUM))
+}

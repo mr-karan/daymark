@@ -1,0 +1,294 @@
+namespace daymark
+
+@derive(Copy, Eq, Show, std.Json)
+pub enum TaskStatus { Open, Done, Cancelled, Scheduled }
+
+@derive(Copy, Eq, Show)
+pub enum Priority { None, Low, Med, High }
+
+@derive(Copy, Eq, Show)
+pub struct TimeRange { pub start_min: u16, pub end_min: u16 }
+
+@derive(Copy, Eq, Show)
+pub enum SpanKind { Plain, Heading, Checkbox, TimeBlock, Tag, Mention, WikiLink, DateRef, Priority, Code, Muted }
+
+@derive(Copy, Eq, Show)
+pub struct InlineSpan { pub kind: SpanKind, pub start: u64, pub end: u64 }
+
+pub struct ParsedLine {
+    pub heading_level: u8 = 0
+    pub task: Option<TaskStatus> = .None
+    pub priority: Priority = .None
+    pub time_range: Option<TimeRange> = .None
+    pub title: str = ""
+    pub spans: Vec<InlineSpan> = []
+    pub tags: Vec<str> = []
+    pub mentions: Vec<str> = []
+    pub links: Vec<str> = []
+    pub date_refs: Vec<str> = []
+}
+
+@derive(std.Json)
+pub struct TimeBlock {
+    pub line_index: u64
+    pub title: str
+    pub status: TaskStatus
+    pub start_min: u16
+    pub end_min: u16
+}
+
+@derive(std.Json)
+pub struct NoteSummary {
+    pub open_tasks: u64 = 0
+    pub done_tasks: u64 = 0
+    pub overdue_tasks: u64 = 0
+    pub time_blocks: Vec<TimeBlock> = []
+    pub tags: Vec<str> = []
+    pub mentions: Vec<str> = []
+    pub links: Vec<str> = []
+}
+
+priv fn two_digits(n: u16) -> str {
+    if n < 10 { "0$n" } else { "$n" }
+}
+
+pub fn format_min_hhmm(min: u16) -> str {
+    "${two_digits(min / 60)}:${two_digits(min % 60)}"
+}
+
+pub fn format_time_range(r: TimeRange) -> str {
+    "${format_min_hhmm(r.start_min)}-${format_min_hhmm(r.end_min)}"
+}
+
+priv fn minute_at(s: str, i: u64) -> Option<u16> {
+    if s.byte(i + 2) != ':' { return .None }
+    let h1 = s.byte(i)
+    let h2 = s.byte(i + 1)
+    let m1 = s.byte(i + 3)
+    let m2 = s.byte(i + 4)
+    if h1 < '0' || h1 > '2' || h2 < '0' || h2 > '9' ||
+        m1 < '0' || m1 > '5' || m2 < '0' || m2 > '9' { return .None }
+    let hours = (h1 - '0') * 10 + (h2 - '0')
+    let minutes = (m1 - '0') * 10 + (m2 - '0')
+    .Some(hours.to_u16() * 60 + minutes.to_u16())
+}
+
+priv fn range_at(s: str, i: u64) -> Option<TimeRange> {
+    if i + 11 > s.len() || s.byte(i + 5) != '-' { return .None }
+    let .Some(start_min) = minute_at(s, i) else { return .None }
+    let .Some(end_min) = minute_at(s, i + 6) else { return .None }
+    if start_min >= end_min || end_min > 1440 { return .None }
+    .Some(TimeRange { start_min, end_min })
+}
+
+priv fn skip_spaces(s: str, at: u64) -> u64 {
+    let i = at
+    while i < s.len() && std.text.is_ascii_space(s.byte(i)) { i += 1 }
+    i
+}
+
+priv fn has_bullet(s: str, i: u64) -> bool {
+    i + 2 <= s.len() && (s.byte(i) == '-' || s.byte(i) == '*') && s.byte(i + 1) == ' '
+}
+
+priv fn task_marker(s: str, i: u64) -> Option<TaskStatus> {
+    if !has_bullet(s, i) || i + 5 > s.len() || s.byte(i + 2) != '[' || s.byte(i + 4) != ']' {
+        return .None
+    }
+    match s.byte(i + 3) {
+        ' ' => .Some(.Open)
+        'x' | 'X' => .Some(.Done)
+        '-' => .Some(.Cancelled)
+        '>' => .Some(.Scheduled)
+        _ => .None
+    }
+}
+
+priv fn name_byte(b: u8) -> bool {
+    b >= 128 || (b >= '0' && b <= '9') || (b >= 'a' && b <= 'z') ||
+        (b >= 'A' && b <= 'Z') || b == '_' || b == '-'
+}
+
+priv fn inline_token(mut p: ParsedLine, s: str, i: u64, mut may_link: bool) -> Option<InlineSpan> {
+    let b = s.byte(i)
+    if b == '`' {
+        if (try s.find_from("`", i + 1)) is .Ok(j) {
+            return .Some(InlineSpan { kind: .Code, start: i, end: j + 1 })
+        }
+    }
+    if b == '[' && may_link && i + 1 < s.len() && s.byte(i + 1) == '[' {
+        if (try s.find_from("]]", i + 2)) is .Ok(j) {
+            let inside = s[i + 2..j]
+            let stop = (try inside.find("|")).ok() ?? inside.len()
+            let target = inside[0..stop].trim()
+            if !target.is_empty() {
+                p.links.push(target)
+                return .Some(InlineSpan { kind: .WikiLink, start: i, end: j + 2 })
+            }
+        } else {
+            may_link = false
+        }
+    }
+    if i > 0 && name_byte(s.byte(i - 1)) { return .None }
+    if b == '#' || b == '@' {
+        let j = i + 1
+        while j < s.len() && name_byte(s.byte(j)) { j += 1 }
+        if j == i + 1 { return .None }
+        let name = s[i + 1..j].clone()
+        if b == '#' { p.tags.push(name) } else { p.mentions.push(name) }
+        let kind: SpanKind = if b == '#' { .Tag } else { .Mention }
+        return .Some(InlineSpan { kind, start: i, end: j })
+    }
+    if b == '!' && (i == 0 || s.byte(i - 1) != '!') {
+        let j = i + 1
+        while j < s.len() && s.byte(j) == '!' { j += 1 }
+        if j - i <= 3 && (j == s.len() || std.text.is_ascii_space(s.byte(j))) {
+            p.priority = match j - i { 1 => .Low, 2 => .Med, _ => .High }
+            return .Some(InlineSpan { kind: .Priority, start: i, end: j })
+        }
+    }
+    if b != '>' && (b < '0' || b > '2') { return .None }
+    let end = i + 11
+    if end > s.len() || (end < s.len() && name_byte(s.byte(end))) { return .None }
+    if b == '>' && s.is_char_boundary(end) && parse_iso(s[i + 1..end]).is_some() {
+        p.date_refs.push(s[i + 1..end].clone())
+        return .Some(InlineSpan { kind: .DateRef, start: i, end })
+    }
+    if b != '>' && p.time_range.is_none() {
+        if range_at(s, i) is .Some(r) {
+            p.time_range = .Some(r)
+            return .Some(InlineSpan { kind: .TimeBlock, start: i, end })
+        }
+    }
+    .None
+}
+
+pub fn parse_line(line: str) -> ParsedLine {
+    let p = ParsedLine {}
+    let start = skip_spaces(line, 0)
+    if start > 0 { p.spans.push(InlineSpan { kind: .Plain, start: 0, end: start }) }
+    if start + 3 <= line.len() && line[start..line.len()].starts_with("```") {
+        p.spans.push(InlineSpan { kind: .Muted, start, end: line.len() })
+        return p
+    }
+    let i = start
+    p.task = task_marker(line, i)
+    if p.task.is_some() {
+        i += 5
+        p.spans.push(InlineSpan { kind: .Checkbox, start, end: i })
+    } else {
+        while i < line.len() && line.byte(i) == '#' { i += 1 }
+        if i > start && i - start <= 6 && (i == line.len() || std.text.is_ascii_space(line.byte(i))) {
+            p.heading_level = (i - start).to_u8()
+            p.spans.push(InlineSpan { kind: .Heading, start, end: i })
+        } else {
+            i = start
+        }
+    }
+    let plain: SpanKind = if p.heading_level > 0 { .Heading } else { .Plain }
+    let text_start = i
+    let title_start = skip_spaces(line, i)
+    let may_link = true
+    while i < line.len() {
+        if inline_token(mut p, line, i, mut may_link) is .Some(span) {
+            if text_start < i { p.spans.push(InlineSpan { kind: plain, start: text_start, end: i }) }
+            if span.kind is .TimeBlock | .Priority {
+                if title_start < i { p.title.push(line[title_start..i]) }
+                title_start = skip_spaces(line, span.end)
+            }
+            p.spans.push(span)
+            i = span.end
+            text_start = i
+        } else {
+            i += 1
+        }
+    }
+    if text_start < i { p.spans.push(InlineSpan { kind: plain, start: text_start, end: i }) }
+    p.title.push(line[title_start..i])
+    if p.title.trim_end_view().len() < p.title.len() { p.title = p.title.trim_end() }
+    p
+}
+
+pub fn toggle_task_line(line: str) -> str {
+    let i = skip_spaces(line, 0)
+    if task_marker(line, i) is .Some(status) {
+        let mark = if status == .Done { " " } else { "x" }
+        return "${line[0..i + 3]}$mark${line[i + 4..line.len()]}"
+    }
+    if has_bullet(line, i) {
+        return "${line[0..i + 2]}[ ] ${line[i + 2..line.len()]}"
+    }
+    "${line[0..i]}- [ ] ${line[i..line.len()]}"
+}
+
+pub fn set_time_block_line(line: str, range: TimeRange) -> str {
+    if range.start_min >= range.end_min || range.end_min > 1440 { return line.clone() }
+    let p = parse_line(line)
+    let time = format_time_range(range)
+    for span in p.spans {
+        if span.kind == .TimeBlock {
+            return "${line[0..span.start]}$time${line[span.end..line.len()]}"
+        }
+    }
+    let i = skip_spaces(line, 0)
+    if p.task.is_some() { i += 5 }
+    else if has_bullet(line, i) { i += 2 }
+    else { i += p.heading_level.to_u64() }
+    let at = skip_spaces(line, i)
+    let before = if at == i && (p.task.is_some() || p.heading_level > 0) { " " } else { "" }
+    let after = if at < line.len() { " " } else { "" }
+    "${line[0..at]}$before$time$after${line[at..line.len()]}"
+}
+
+priv struct SummaryBuilder {
+    summary: NoteSummary = NoteSummary {}
+    tags: Set<str> = Set.new<str>()
+    mentions: Set<str> = Set.new<str>()
+    links: Set<str> = Set.new<str>()
+}
+
+priv fn add_summary_line(mut b: SummaryBuilder, p: ParsedLine, line_index: u64, today_iso: str) {
+    if p.task is .Some(status) {
+        if status == .Done { b.summary.done_tasks += 1 }
+        if status is .Open | .Scheduled {
+            b.summary.open_tasks += 1
+            for date in p.date_refs {
+                if date < today_iso {
+                    b.summary.overdue_tasks += 1
+                    break
+                }
+            }
+        }
+    }
+    if p.time_range is .Some(r) {
+        b.summary.time_blocks.push(TimeBlock {
+            line_index, title: p.title.clone(), status: p.task ?? .Open,
+            start_min: r.start_min, end_min: r.end_min
+        })
+    }
+    for tag in p.tags { if b.tags.insert(tag.clone()) { b.summary.tags.push(tag.clone()) } }
+    for name in p.mentions { if b.mentions.insert(name.clone()) { b.summary.mentions.push(name.clone()) } }
+    for link in p.links { if b.links.insert(link.clone()) { b.summary.links.push(link.clone()) } }
+}
+
+// False only when `parse_line` would find no task, time block, tag, mention or link.
+priv fn may_affect_summary(line: str) -> bool {
+    if task_marker(line, skip_spaces(line, 0)).is_some() { return true }
+    let s: [u8] = line
+    for i in 0..s.len {
+        let b = s[i]
+        let next = if i + 1 < s.len { s[i + 1] } else { 0u8 }
+        if (b == '#' || b == '@') && name_byte(next) { return true }
+        if b == '[' && next == '[' { return true }
+        if b >= '0' && b <= '2' && range_at(line, i).is_some() { return true }
+    }
+    false
+}
+
+pub fn extract_summary(lines: [str], today_iso: str) -> NoteSummary {
+    let b = SummaryBuilder {}
+    for i in 0..lines.len {
+        if may_affect_summary(lines[i]) { add_summary_line(mut b, parse_line(lines[i]), i, today_iso) }
+    }
+    b.summary
+}

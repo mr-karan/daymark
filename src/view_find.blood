@@ -1,0 +1,30 @@
+namespace daymark
+
+priv fn find_bar_id() -> ui.Id {
+    ui.key("studio").child("panes").child("center").child("find_bar").child("find_query")
+}
+
+priv fn draw_find_bar(st: AppState, mut v: ui.View<Msg>, p: DaymarkPalette) {
+    let field_style = v.style(ui.Style {
+        bg: .Some(p.bg), color: .Some(p.text), caret_ink: .Some(p.accent), radius: 6.0,
+        border: .Some(p.border), border_w: 1.0, font: ui.Font.sized(13.0, ui.FACE_REGULAR)
+    })
+    let bar_style = v.style(ui.Style {
+        bg: .Some(p.surface), border: .Some(p.border), border_w: 1.0, radius: 8.0
+    })
+    v.row("find_bar", ui.Box { h: .Fixed(38.0), pad: ui.Insets.xy(8.0, 4.0), gap: 8.0, align: .Center, style: bar_style }) { mut v =>
+        v.field("find_query", "Find in note", st.find_query, ui.FieldSpec { style: field_style, h: .Fixed(28.0) }) { move text => .FindQuery(move text) }
+        v.on_key(.Enter, ui.Mods {}, .FindStep(1))
+        v.on_key(.Enter, ui.Mods { shift: true }, .FindStep(-1))
+        v.on_key(.Escape, ui.Mods {}, .CloseFind)
+        let label = if st.find_query.is_empty() { "" }
+            else if st.find_matches.is_empty() { "No matches" }
+            else { "${st.find_idx + 1} / ${st.find_matches.len()}" }
+        if !label.is_empty() {
+            v.text("count", label, label_style(mut v, p.text_muted, 12.0, ui.FACE_MEDIUM))
+        }
+        action(mut v, p, "prev", "‹", .FindStep(-1))
+        action(mut v, p, "next", "›", .FindStep(1))
+        action(mut v, p, "close", "×", .CloseFind)
+    }
+}

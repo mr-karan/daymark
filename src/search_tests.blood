@@ -1,0 +1,80 @@
+namespace daymark
+
+test "query filters combine with free text and preserve unknown terms" {
+    let q = parse_search_query("  slow  #walk\t@Maya is:open kind:daily river kind:book ")
+    assert q.tag == .Some("walk") && q.mention == .Some("Maya")
+    assert q.kind_filter == .Some("daily") && q.only_open && !q.only_done
+    assert q.text == "slow river kind:book"
+    assert parse_search_query("kind:note is:done").only_done
+    assert parse_search_query("# @ is:paused").text == "# @ is:paused"
+}
+
+test "picker promotes title matches and reuses its matcher across queries" {
+    let docs: Vec<SearchDoc> = [
+        SearchDoc { id: "a", kind: "daily", title: "Today", body: "River Guide #walk\n- [ ] Meet @maya" },
+        SearchDoc { id: "b", kind: "note", title: "Books", body: "River Guide\n- [x] Read" },
+        SearchDoc { id: "c", kind: "project", title: "River Guide", body: "Ferry at noon 🚢" }
+    ]
+    let matcher = fuzzy.Matcher.new(.Smart)
+    let hits = search_docs(mut matcher, docs.view_of(), "rvg", 2)
+    assert hits.len() == 2 && hits[0].id == "c" && hits[1].id == "a"
+    assert hits[0].score > hits[1].score && hits[0].preview == "Ferry at noon 🚢"
+    assert search_docs(mut matcher, docs.view_of(), "river ferry", 1)[0].id == "c"
+    assert search_docs(mut matcher, docs.view_of(), "unknown", 2).is_empty()
+    assert search_docs(mut matcher, docs.view_of(), "", 2)[1].id == "b"
+    assert search_docs(mut matcher, docs.view_of(), "", 0).is_empty()
+}
+
+test "picker requires exact tag and mention boundaries and task lines" {
+    let docs: Vec<SearchDoc> = [
+        SearchDoc { id: "a", kind: "daily", title: "Today", body: "- [ ] #Walk with @Maya." },
+        SearchDoc { id: "b", kind: "note", title: "Books", body: "* [x] Read #walks with @mayan" },
+        SearchDoc { id: "c", kind: "project", title: "Guide", body: "hello@maya.org #walk\n- [x] Scout\n  * [ ] Print" },
+        SearchDoc { id: "d", kind: "note", title: "Example", body: "Inline - [ ] #walk-more" }
+    ]
+    let m = fuzzy.Matcher.new(.Smart)
+    let hits = search_docs(mut m, docs.view_of(), "#walk @maya is:open kind:daily tdy", 4)
+    assert hits.len() == 1 && hits[0].id == "a"
+    assert search_docs(mut m, docs.view_of(), "#walk", 4).len() == 2
+    assert search_docs(mut m, docs.view_of(), "@maya", 4).len() == 1
+    assert search_docs(mut m, docs.view_of(), "kind:note is:open", 4).is_empty()
+    assert search_docs(mut m, docs.view_of(), "is:done kind:note", 4)[0].id == "b"
+    assert search_docs(mut m, docs.view_of(), "is:done is:open kind:project", 4)[0].id == "c"
+}
+
+test "Daymark themes carry the selected palette into UI controls" {
+    let light = palette(.DaymarkLight)
+    let dark = palette(.DaymarkDark)
+    assert light.bg != dark.bg && light.text != dark.text
+    for p in [light, dark] {
+        let theme = to_ui_theme(p)
+        assert theme.bg == p.bg && theme.surface == p.surface && theme.border == p.border
+        assert theme.text == p.text && theme.muted == p.text_muted && theme.subtle == p.text_subtle
+        assert theme.accent == p.accent && p.caret != p.bg
+    }
+}
+
+test "warm picker allocations stay flat as the candidate set grows" {
+    let m = fuzzy.Matcher.new(.Smart)
+    let docs: Vec<SearchDoc> = []
+    for i in 0..128 {
+        docs.push(SearchDoc {
+            id: "notes/$i", kind: "note", title: "River valley guide",
+            body: "- [ ] Check tide tables with @maya at the bridge #outside"
+        })
+    }
+    docs[127].title = "rvg"
+    let query = "rvg is:open @maya #outside"
+    let all = docs.view_of()
+    assert search_docs(mut m, all, query, 1)[0].id == "notes/127"
+    for _ in 0..5 {
+        let before = std.perf.heap_allocs()
+        let small = search_docs(mut m, all[127..128], query, 1)
+        let fixed = std.perf.heap_allocs() - before
+        let start = std.perf.heap_allocs()
+        let large = search_docs(mut m, all, query, 1)
+        let total = std.perf.heap_allocs() - start
+        assert fixed > 0 && total == fixed
+        assert small[0].id == "notes/127" && large[0].id == small[0].id
+    }
+}

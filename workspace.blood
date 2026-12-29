@@ -1,0 +1,30 @@
+/// Daymark in Blood: pure domain, editor, timeline, and bsqlite core (`src`),
+/// thin binary root (`cmd/daymark`), and synced upstream `pkg/*` (gitignored, never forked).
+Workspace {
+    toolchain: "0.0.25"
+    members: [
+        "pkg/abi",
+        "pkg/color",
+        "pkg/gpu",
+        "pkg/motion",
+        "pkg/objc",
+        "pkg/ui/authority",
+        "pkg/ui/doc",
+        "pkg/ui/handoff",
+        "pkg/ui/render_plan",
+        "pkg/ui/tokens",
+        "pkg/ui/app",
+        "pkg/ui",
+        "pkg/bsqlite",
+        "pkg/fuzzy",
+        "pkg/diff",
+        "pkg/time",
+        "pkg/verify",
+        "pkg/jsonrpc",
+        "pkg/mcp",
+        "pkg/mcp/stdio",
+        "pkg/image",
+        "src",
+        "cmd/daymark",
+    ]
+}

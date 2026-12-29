@@ -1,0 +1,87 @@
+namespace daymark
+
+priv fn register_tool(mut tools: Vec<mcp.Tool>, name: str, description: str, schema: str, read_only: bool) fails { mcp.Error } {
+    let tool = mcp.Tool.new("daymark_$name", description.clone(), mcp.Schema.parse(schema)?)
+    tools.push(tool.with_annotations(mcp.Tool.Annotations { read_only_hint: .Some(read_only), open_world_hint: .Some(false) }))
+}
+
+priv fn new_session(read_only: bool) -> mcp.Session fails { mcp.Error } {
+    let tools = Vec.new<mcp.Tool>()
+    register_tool(mut tools, "workspace_info", "Describe this workspace and local date.",
+        r#"{"type":"object","properties":{},"required":[],"additionalProperties":false}"#, true)?
+    register_tool(mut tools, "notes_list", "List notes, optionally filtering by kind.",
+        r#"{"type":"object","properties":{"kind":{"type":"string"}},"required":[],"additionalProperties":false}"#, true)?
+    register_tool(mut tools, "note_read", "Read Markdown, task counts, links, time blocks and revision.",
+        r#"{"type":"object","properties":{"note_id":{"type":"string"}},"required":["note_id"],"additionalProperties":false}"#, true)?
+    register_tool(mut tools, "note_outline", "List ATX headings with level, text and zero-based line index.",
+        r#"{"type":"object","properties":{"note_id":{"type":"string"}},"required":["note_id"],"additionalProperties":false}"#, true)?
+    register_tool(mut tools, "search", "Search notes with fuzzy text, FTS5, @person, #tag, kind: and is: filters.",
+        r#"{"type":"object","properties":{"query":{"type":"string"},"limit":{"type":"integer"}},"required":["query"],"additionalProperties":false}"#, true)?
+    register_tool(mut tools, "tasks_list", "List workspace tasks with zero-based line indices.",
+        r#"{"type":"object","properties":{"status":{"type":"string","enum":["open","done","overdue","all"]},"note_id":{"type":"string"}},"required":[],"additionalProperties":false}"#, true)?
+    register_tool(mut tools, "timeline_get", "Place daily time blocks into lanes for YYYY-MM-DD (default today).",
+        r#"{"type":"object","properties":{"date":{"type":"string"}},"required":[],"additionalProperties":false}"#, true)?
+    register_tool(mut tools, "revisions_list", "List saved body revisions, newest first.",
+        r#"{"type":"object","properties":{"note_id":{"type":"string"}},"required":["note_id"],"additionalProperties":false}"#, true)?
+    register_tool(mut tools, "revision_diff", "Compare two saved body revisions as a unified diff.",
+        r#"{"type":"object","properties":{"note_id":{"type":"string"},"from_rev":{"type":"integer"},"to_rev":{"type":"integer"}},"required":["note_id","from_rev","to_rev"],"additionalProperties":false}"#, true)?
+    register_tool(mut tools, "themes_list", "List available theme slugs and the current theme.",
+        r#"{"type":"object","properties":{},"required":[],"additionalProperties":false}"#, true)?
+    register_tool(mut tools, "ui_state", "Read the last published desktop state.",
+        r#"{"type":"object","properties":{},"required":[],"additionalProperties":false}"#, true)?
+    if !read_only {
+        register_tool(mut tools, "note_write", "Save Markdown. Use expected_rev for compare-and-swap or 0 to create only.",
+            r#"{"type":"object","properties":{"note_id":{"type":"string"},"kind":{"type":"string"},"title":{"type":"string"},"body":{"type":"string"},"expected_rev":{"type":"integer"}},"required":["note_id","kind","title","body"],"additionalProperties":false}"#, false)?
+        register_tool(mut tools, "note_patch", "Replace a single line when it contains expect (guarded edit). Pass expected_rev for compare-and-swap.",
+            r#"{"type":"object","properties":{"note_id":{"type":"string"},"line_index":{"type":"integer"},"expect":{"type":"string"},"replacement":{"type":"string"},"expected_rev":{"type":"integer"}},"required":["note_id","line_index","expect","replacement"],"additionalProperties":false}"#, false)?
+        register_tool(mut tools, "note_rename", "Rename or move a note, preserving revisions and rewriting inbound [[wikilinks]].",
+            r#"{"type":"object","properties":{"note_id":{"type":"string"},"new_note_id":{"type":"string"},"new_title":{"type":"string"},"expected_rev":{"type":"integer"}},"required":["note_id","new_note_id"],"additionalProperties":false}"#, false)?
+        register_tool(mut tools, "note_delete", "Delete a note and its revisions. Pass expected_rev to require the current revision.",
+            r#"{"type":"object","properties":{"note_id":{"type":"string"},"expected_rev":{"type":"integer"}},"required":["note_id"],"additionalProperties":false}"#, false)?
+        register_tool(mut tools, "note_append", "Append a single line to a note or today.",
+            r#"{"type":"object","properties":{"note_id":{"type":"string"},"line":{"type":"string"}},"required":["note_id","line"],"additionalProperties":false}"#, false)?
+        register_tool(mut tools, "task_toggle", "Toggle a checkbox at a zero-based line index.",
+            r#"{"type":"object","properties":{"note_id":{"type":"string"},"line_index":{"type":"integer"}},"required":["note_id","line_index"],"additionalProperties":false}"#, false)?
+        register_tool(mut tools, "task_schedule", "Set a task interval in minutes from midnight.",
+            r#"{"type":"object","properties":{"note_id":{"type":"string"},"line_index":{"type":"integer"},"start_min":{"type":"integer"},"end_min":{"type":"integer"}},"required":["note_id","line_index","start_min","end_min"],"additionalProperties":false}"#, false)?
+        register_tool(mut tools, "theme_set", "Save a theme slug and apply it in the desktop app.",
+            r#"{"type":"object","properties":{"slug":{"type":"string"}},"required":["slug"],"additionalProperties":false}"#, false)?
+        register_tool(mut tools, "ui_control", "Queue a desktop action. JSON payload keys: note_id, view, slug, text, path, or note_id and line_index. For screenshot, path must be a new, non-hidden .png filename up to 128 bytes inside the workspace screenshots directory. Wait defaults to 1500 ms.",
+            r#"{"type":"object","properties":{"cmd":{"type":"string","enum":["open_note","switch_view","set_theme","open_palette","open_themes","open_revisions","open_capture","open_find","open_rename","close_overlays","toggle_read_mode","toggle_live_preview","jump_line","toggle_task","capture","screenshot","reload"]},"payload":{"type":"string"},"wait_ms":{"type":"integer"}},"required":["cmd"],"additionalProperties":false}"#, false)?
+    }
+    let catalog = mcp.Catalog.new(tools: move tools)?
+    mcp.Session.new(mcp.Session.Config.new("daymark", VERSION.clone()), move catalog)?
+}
+
+priv fn mcp_config(opts: Options) -> str needs { std.sys.Env, std.sys.Fs } {
+    let exe = if std.sys.Env.arg0_bytes() is .Some(raw) { raw.to_str() ?? "daymark" } else { "daymark" }
+    let command_path = if exe.contains("/") { std.sys.Fs.resolve(exe) ?? exe.clone() } else { exe.clone() }
+    let home = if opts.home.starts_with("/") { opts.home.clone() }
+        else { std.path.join(std.sys.Fs.resolve(".") ?? ".", opts.home) }
+    let args: Vec<str> = ["mcp", "--home", home]
+    if opts.read_only { args.push("--read-only") }
+    let command = std.json.encode<str>(command_path)
+    let params = std.json.encode<Vec<str>>(args)
+    let config = r#"{"mcpServers":{"daymark":{"command":"#
+    config.push(command)
+    config.push(r#","args":"#)
+    config.push(params)
+    config.push("}}}")
+    config
+}
+
+priv fn serve_mcp(mut db: WorkspaceStore, opts: Options) -> u8 needs { std.sys.Fs, std.sys.Clock, std.sys.Stdio } {
+    let .Ok(session) = try new_session(opts.read_only) else { return 1u8 }
+    let runner = mcp.stdio.Runner.new()
+    let zone = local_zone()
+    loop {
+        let .Ok(next) = try runner.next(mut session) else { return 1u8 }
+        let .Some(event) = move next else { return 0u8 }
+        if move event is .CallTool(call) {
+            let now = std.time.wall_ns() / 1000000
+            let today = from_epoch_ms(local_ms(zone, now))
+            let result = handle_tool(mut db, opts, call, today, now)
+            let _ = session.reply_tool(call.id, move result)
+        }
+    }
+}

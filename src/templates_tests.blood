@@ -1,0 +1,20 @@
+namespace daymark
+
+test "templates expand date, title, weekday, and week placeholders and load from DB or disk" {
+    let date = DayDate { year: 2026, month: 12, day: 28 }
+    let out = expand_template("# {{title}} ({{date}})\n{{weekday}} — W{{week}}", "Map", date)
+    assert out == "# Map (2026-12-28)\nMonday — W53"
+    provide { std.sys.SystemFs, std.sys.SystemEnv } {
+        let tmp = std.r#test.TempDir.with_prefix("daymark-tmpl")?
+        defer std.r#test.TempDir.close_quiet(move tmp)
+        let home = tmp.path()
+        let db = WorkspaceStore.open_memory()?
+        defer WorkspaceStore.close(move db)
+        assert load_template(mut db, home, "daily").is_none()
+        std.sys.Fs.make_dir_all("$home/templates")?
+        std.sys.write_text("$home/templates/daily.md", "disk {{date}}")?
+        assert load_template(mut db, home, "daily") == .Some("disk {{date}}")
+        let _ = db.save_note("templates/daily", "note", "Daily", "db {{date}}", 1)?
+        assert load_template(mut db, home, "daily") == .Some("db {{date}}")
+    }
+}

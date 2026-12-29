@@ -1,0 +1,56 @@
+namespace daymark
+
+@derive(Copy)
+priv struct SessionStats {
+    enabled: bool = false
+    start_ns: u64 = 0
+    first_frame_us: u64 = 0
+    frames: u64 = 0
+    total_step_ns: u64 = 0
+    max_step_us: u64 = 0
+}
+
+priv fn record_frame_stat(mut stats: SessionStats, step_ns: u64) {
+    if !stats.enabled { return }
+    let us = step_ns / 1000
+    if stats.frames == 0 {
+        stats.first_frame_us = (std.perf.now_ns() - stats.start_ns) / 1000
+    }
+    stats.frames += 1
+    stats.total_step_ns += step_ns
+    if us > stats.max_step_us { stats.max_step_us = us }
+}
+
+priv fn write_session_stats(home: str, stats: SessionStats) -> bool needs { std.sys.Fs } {
+    if !stats.enabled || home.is_empty() { return false }
+    let avg_us = if stats.frames == 0 { 0u64 } else { (stats.total_step_ns / stats.frames) / 1000 }
+    let text = "first_frame_us=${stats.first_frame_us}\nframes=${stats.frames}\navg_step_us=$avg_us\nmax_step_us=${stats.max_step_us}\n"
+    (try publish_file("$home/stats.txt", text)) is .Ok(_)
+}
+
+priv fn load_ui_prefs(mut db: WorkspaceStore, mut st: AppState, opts: Options) -> (str, u64, u64) needs { std.sys.Fs } fails { bsqlite.Error } {
+    if opts.headless { return ("", 0, 0) }
+    if db.get_pref("sidebar_open")? is .Some(v) { st.sidebar_open = v != "0" }
+    if db.get_pref("sidebar_w")? is .Some(v) {
+        let parsed: Option<u64> = try std.num.parse_u64(v)
+        if parsed is .Some(w) { st.sidebar_w = std.num.max(170.0, std.num.min(380.0, w.to_f32())) }
+    }
+    if !opts.read_mode {
+        if db.get_pref("editor_mode")? is .Some(v) { st.editor_mode = if v == "read" { .Read } else { .Edit } }
+    }
+    if db.get_pref("live_preview")? is .Some(v) { st.live_preview = v != "0" }
+    let last_id = db.get_pref("last_note_id")? ?? ""
+    let line = if db.get_pref("last_cursor_line")? is .Some(v) { std.num.parse_u64(v) ?? 0 } else { 0 }
+    let col = if db.get_pref("last_cursor_col")? is .Some(v) { std.num.parse_u64(v) ?? 0 } else { 0 }
+    (last_id, line, col)
+}
+
+priv fn save_ui_prefs(mut db: WorkspaceStore, st: AppState) needs { std.sys.Fs } fails { bsqlite.Error } {
+    db.set_pref("sidebar_open", if st.sidebar_open { "1" } else { "0" })?
+    db.set_pref("sidebar_w", "${st.sidebar_w.to_u64()}")?
+    db.set_pref("editor_mode", if st.editor_mode == .Read { "read" } else { "edit" })?
+    db.set_pref("live_preview", if st.live_preview { "1" } else { "0" })?
+    db.set_pref("last_note_id", st.active_note_id)?
+    db.set_pref("last_cursor_line", "${st.editor.cursor.line}")?
+    db.set_pref("last_cursor_col", "${st.editor.cursor.col}")?
+}

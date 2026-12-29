@@ -1,0 +1,260 @@
+namespace daymark
+
+@derive(std.Json)
+pub struct OutlineItem {
+    pub level: u8
+    pub text: str
+    pub line: u64
+}
+
+pub struct WikiLinkRef {
+    pub start: u64
+    pub end: u64
+    pub target: str
+    pub heading: Option<str>
+    pub block: Option<str>
+    pub alias: Option<str>
+}
+
+pub struct LinkCandidate {
+    pub id: str
+    pub title: str
+    pub kind: str
+}
+
+pub fn parse_link_spec(raw: str) -> (str, Option<str>, Option<str>) {
+    let trimmed = raw.trim()
+    let .Ok(hash) = try trimmed.find("#") else { return (trimmed, .None, .None) }
+    let target = trimmed[0..hash].trim()
+    let frag = trimmed[hash + 1..trimmed.len()].trim()
+    if frag.is_empty() { return (target, .None, .None) }
+    if frag.starts_with("^") {
+        let block = frag[1..frag.len()].trim()
+        if block.is_empty() { return (target, .None, .None) }
+        return (target, .None, .Some(block))
+    }
+    (target, .Some(frag), .None)
+}
+
+pub fn parse_wikilinks(body: str) -> Vec<WikiLinkRef> {
+    let out = Vec.new<WikiLinkRef>()
+    let pos = 0u64
+    let in_fence = false
+    while pos < body.len() {
+        let nl = (try body.find_from("\n", pos)).ok() ?? body.len()
+        let line = body[pos..nl]
+        if line.trim_start_view().starts_with("```") {
+            in_fence = !in_fence
+            pos = if nl < body.len() { nl + 1 } else { nl }
+            continue
+        }
+        if !in_fence {
+            let i = 0u64
+            let in_code = false
+            while i < line.len() {
+                let b = line.byte(i)
+                if b == '`' {
+                    in_code = !in_code
+                    i += 1
+                    continue
+                }
+                if !in_code && b == '[' && i + 1 < line.len() && line.byte(i + 1) == '[' {
+                    let is_embed = i > 0 && line.byte(i - 1) == '!'
+                    if !is_embed {
+                        if (try line.find_from("]]", i + 2)) is .Ok(close) {
+                            let inner = line[i + 2..close]
+                            let (spec, alias): (str, Option<str>) = match try inner.find("|") {
+                                .Ok(bar) => (inner[0..bar].clone(), .Some(inner[bar + 1..inner.len()].clone()))
+                                .Err(_) => (inner.clone(), .None)
+                            }
+                            let (target, heading, block) = parse_link_spec(spec)
+                            out.push(WikiLinkRef {
+                                start: pos + i, end: pos + close + 2, target, heading, block, alias
+                            })
+                            i = close + 2
+                            continue
+                        }
+                    }
+                }
+                i += 1
+            }
+        }
+        pos = if nl < body.len() { nl + 1 } else { nl }
+    }
+    out
+}
+
+priv fn note_stem(id: str) -> str {
+    let slash = 0u64
+    let found = false
+    for i in 0..id.len() {
+        if id.byte(i) == '/' { slash = i; found = true }
+    }
+    if found && slash + 1 < id.len() { id[slash + 1..id.len()].clone() } else { id.clone() }
+}
+
+priv fn better_id(candidate: str, current: Option<str>) -> bool {
+    let .Some(best) = current else { return true }
+    if candidate.len() < best.len() { return true }
+    if candidate.len() == best.len() && std.text.lower(candidate) < std.text.lower(best) { return true }
+    false
+}
+
+pub fn resolve_link_target(target: str, notes: [NoteMeta]) -> Option<str> {
+    let needle = std.text.lower(target.trim())
+    if needle.is_empty() { return .None }
+    for n in notes {
+        if std.text.lower(n.id) == needle { return .Some(n.id.clone()) }
+    }
+    let best_title: Option<str> = .None
+    for n in notes {
+        if std.text.lower(n.title) == needle && better_id(n.id, best_title) {
+            best_title = .Some(n.id.clone())
+        }
+    }
+    if best_title.is_some() { return best_title }
+    let suffix = "/$needle"
+    let best_suffix: Option<str> = .None
+    for n in notes {
+        let low = std.text.lower(n.id)
+        if low.ends_with(suffix) && better_id(n.id, best_suffix) {
+            best_suffix = .Some(n.id.clone())
+        }
+    }
+    if best_suffix.is_some() { return best_suffix }
+    let best_stem: Option<str> = .None
+    for n in notes {
+        if std.text.lower(note_stem(n.id)) == needle && better_id(n.id, best_stem) {
+            best_stem = .Some(n.id.clone())
+        }
+    }
+    best_stem
+}
+
+pub fn outline_of(lines: [str]) -> Vec<OutlineItem> {
+    let out = Vec.new<OutlineItem>()
+    let in_fence = false
+    for i in 0..lines.len() {
+        let trimmed = lines[i].trim_view()
+        if trimmed.starts_with("```") { in_fence = !in_fence; continue }
+        if in_fence { continue }
+        let level = 0u64
+        while level < trimmed.len() && level < 7 && trimmed.byte(level) == '#' { level += 1 }
+        if level >= 1 && level <= 6 && level < trimmed.len() && std.text.is_ascii_space(trimmed.byte(level)) {
+            let text = trimmed[level..trimmed.len()].trim()
+            if !text.is_empty() {
+                out.push(OutlineItem { level: level.to_u8(), text, line: i })
+            }
+        }
+    }
+    out
+}
+
+pub fn heading_line(lines: [str], heading: str) -> Option<u64> {
+    let want = std.text.lower(heading.trim())
+    if want.is_empty() { return .None }
+    for item in outline_of(lines) {
+        if std.text.lower(item.text) == want { return .Some(item.line) }
+    }
+    .None
+}
+
+pub fn block_line(lines: [str], block_id: str) -> Option<u64> {
+    let id = block_id.trim()
+    if id.is_empty() { return .None }
+    let needle = "^$id"
+    let in_fence = false
+    for i in 0..lines.len() {
+        let line = lines[i]
+        if line.trim_start_view().starts_with("```") { in_fence = !in_fence; continue }
+        if in_fence { continue }
+        let pos = 0u64
+        while (try line.find_from(needle, pos)) is .Ok(at) {
+            let after = at + needle.len()
+            let ok_before = at == 0 || std.text.is_ascii_space(line.byte(at - 1))
+            let ok_after = after == line.len() || std.text.is_ascii_space(line.byte(after))
+            if ok_before && ok_after { return .Some(i) }
+            pos = at + 1
+        }
+    }
+    .None
+}
+
+pub fn open_wikilink_at(line: str, col: u64) -> Option<(u64, str)> {
+    let limit = line.floor_char_boundary(std.num.min(col, line.len()))
+    let in_code = false
+    let open: Option<u64> = .None
+    let i = 0u64
+    while i < limit {
+        let b = line.byte(i)
+        if b == '`' { in_code = !in_code; open = .None; i += 1; continue }
+        if !in_code && b == '[' && i + 1 < limit && line.byte(i + 1) == '[' {
+            open = .Some(i)
+            i += 2
+            continue
+        }
+        if !in_code && b == ']' && i + 1 < limit && line.byte(i + 1) == ']' {
+            open = .None
+            i += 2
+            continue
+        }
+        i += 1
+    }
+    let .Some(start) = open else { return .None }
+    let inner = line[start + 2..limit]
+    if inner.contains("|") || inner.contains("]") || inner.contains("\n") { return .None }
+    .Some((start, inner.clone()))
+}
+
+pub fn link_candidates(notes: [NoteMeta], query: str, limit: u64) -> Vec<LinkCandidate> {
+    let out = Vec.new<LinkCandidate>()
+    if limit == 0 { return out }
+    let needle = std.text.lower(query.trim())
+    for n in notes {
+        if !needle.is_empty() && !std.text.lower(n.title).contains(needle) && !std.text.lower(n.id).contains(needle) {
+            continue
+        }
+        out.push(LinkCandidate { id: n.id.clone(), title: n.title.clone(), kind: n.kind.clone() })
+        if out.len() == limit { break }
+    }
+    out
+}
+
+pub struct RenameSpec {
+    pub old_id: str
+    pub new_id: str
+    pub new_title: str
+}
+
+priv fn format_rewritten_link(link: WikiLinkRef, target: str) -> str {
+    let out = "[[$target"
+    if link.heading is .Some(h) { out.push("#$h") }
+    if link.block is .Some(b) { out.push("#^$b") }
+    if link.alias is .Some(a) { out.push("|$a") }
+    out.push("]]")
+    out
+}
+
+pub fn rewrite_wikilinks(body: str, spec: RenameSpec, notes_before: [NoteMeta], notes_after: [NoteMeta]) -> (str, u64) {
+    let links = parse_wikilinks(body)
+    if links.is_empty() { return (body.clone(), 0) }
+    let old_opt: Option<str> = .Some(spec.old_id.clone())
+    let new_opt: Option<str> = .Some(spec.new_id.clone())
+    let title_ok = !spec.new_title.is_empty() && resolve_link_target(spec.new_title, notes_after) == new_opt
+    let out = ""
+    let cursor = 0u64
+    let updated = 0u64
+    for link in links {
+        if link.target.is_empty() { continue }
+        if resolve_link_target(link.target, notes_before) != old_opt { continue }
+        let use_title = title_ok && !link.target.contains("/")
+        let target = if use_title { spec.new_title } else { spec.new_id }
+        out.push(body[cursor..link.start])
+        out.push(format_rewritten_link(link, target))
+        cursor = link.end
+        updated += 1
+    }
+    if updated == 0 { return (body.clone(), 0) }
+    out.push(body[cursor..body.len()])
+    (out, updated)
+}

@@ -1,0 +1,512 @@
+namespace daymark
+
+priv fn cache_note(mut st: AppState, move note: StoredNote, existing: Option<u64>) {
+    let (open_tasks, done_tasks) = store_task_counts(note.body)
+    if note.kind == "daily" { st.day_glyphs.insert(note.id.clone(), (open_tasks, done_tasks)) }
+    let meta = NoteMeta {
+        id: note.id.clone(), kind: note.kind.clone(), title: note.title.clone(), open_tasks, done_tasks,
+        updated_ms: note.updated_ms, rev: note.rev
+    }
+    let doc = SearchDoc { id: note.id, kind: note.kind, title: note.title, body: note.body }
+    let plan = plan_doc(doc, format_iso(st.today))
+    st.notes_rev += 1
+    if existing is .Some(i) {
+        st.plans[i] = move plan
+        st.notes[i] = move meta
+        st.search_docs[i] = move doc
+    } else {
+        st.plans.push(plan)
+        st.notes.push(meta)
+        st.search_docs.push(doc)
+    }
+}
+
+priv fn load_notes(mut db: WorkspaceStore, mut st: AppState) needs { std.sys.Fs } fails { bsqlite.Error } {
+    // Read the mark first so a concurrent write never gets hidden behind a stale cache.
+    let mark = db.workspace_watermark()?
+    let notes = db.all_notes()?
+    if !st.dirty_since_save {
+        let active = db.get_note(st.active_note_id)?
+        reload_active(mut st, active)
+    }
+    st.workspace_mark = mark
+    st.notes_rev += 1
+    st.search_docs.clear()
+    st.notes.clear()
+    st.plans.clear()
+    st.day_glyphs = Map.new<str, (u64, u64)>()
+    for note in move notes {
+        cache_note(mut st, move note, .None)
+    }
+    if st.overlay == .Search {
+        let query = st.palette_query.clone()
+        filter_notes(mut st, query)
+    }
+}
+
+priv fn cached_rev(st: AppState, id: str) -> Option<i64> {
+    for n in st.notes { if n.id == id { return .Some(n.rev) } }
+    .None
+}
+
+priv fn reload_active(mut st: AppState, note: Option<StoredNote>) {
+    let cursor = st.editor.cursor
+    if note is .Some(n) {
+        st.active_note_title = n.title.clone()
+        st.active_note_kind = n.kind.clone()
+        if st.active_rev == n.rev && st.editor.to_text() == n.body { return }
+        st.active_rev = n.rev
+        st.editor = EditorBuf.from_text(n.body)
+        st.editor.set_cursor(cursor, false)
+    } else {
+        st.active_rev = 0
+        st.editor = EditorBuf.from_text("")
+    }
+    st.timeline_drag = .Idle
+    st.parsed_rev = std.u64.MAX
+    sync_derived(mut st)
+}
+
+priv fn upsert_cache(mut st: AppState, move note: StoredNote) {
+    let existing: Option<u64> = .None
+    for i in 0..st.notes.len() {
+        if st.notes[i].id == note.id { existing = .Some(i); break }
+    }
+    cache_note(mut st, move note, existing)
+}
+
+priv fn open_note(mut db: WorkspaceStore, mut st: AppState, id: str, home: str = "") needs { std.sys.Fs } fails { bsqlite.Error } {
+    if st.nav_skip_record {
+        st.nav_skip_record = false
+    } else if !st.active_note_id.is_empty() && st.active_note_id != id && !st.editor.lines.is_empty() {
+        st.nav_back.push((st.active_note_id.clone(), st.editor.cursor.line))
+        if st.nav_back.len() > 64 { st.nav_back.drop_front(1) }
+        st.nav_forward.clear()
+    }
+    st.prefs_dirty = true
+    let note = db.get_note(id)?
+    if id.starts_with("daily/") && parse_iso(id[6..id.len()]) is .Some(d) {
+        let _ = select_day(mut st, d)
+    }
+    st.active_rev = 0
+    if note is .Some(n) {
+        if cached_rev(st, id) != .Some(n.rev) { upsert_cache(mut st, n.clone()) }
+        st.active_rev = n.rev
+        st.active_note_title = n.title.clone()
+        st.active_note_kind = n.kind.clone()
+        st.editor = EditorBuf.from_text(n.body)
+    } else {
+        let title = format_iso(st.selected_date)
+        st.active_note_title = title.clone()
+        st.active_note_kind = "daily"
+        let body = if load_template(mut db, home, "daily") is .Some(tmpl) {
+            expand_template(tmpl, title, st.selected_date)
+        } else { "" }
+        st.editor = EditorBuf.from_text(body)
+    }
+    st.active_note_id = id.clone()
+    st.editor_scroll_y = 0.0
+    st.reader_scroll_line = .None
+    st.link_popup_open = false
+    st.parsed_rev = std.u64.MAX
+    st.dirty_since_save = false
+    st.overlay = .Closed
+    st.timeline_drag = .Idle
+    st.status_msg = ""
+    sync_derived(mut st)
+    if st.pending_jump_line is .Some(line) {
+        st.pending_jump_line = .None
+        jump_to_line(mut st, line)
+    }
+}
+
+priv fn create_note(mut db: WorkspaceStore, base: str, title: str, body: str, now: i64) -> StoredNote needs { std.sys.Fs } fails { bsqlite.Error } {
+    let suffix = 0u64
+    let id = base.clone()
+    loop {
+        let saved = db.save_note_cas(id, "note", title, body, now, .Some(0)) catch {
+            RevisionConflict { .. } => { suffix += 1; id = "$base-$suffix"; continue }
+            _ => ?
+        }
+        return saved
+    }
+}
+
+priv fn save_active(mut db: WorkspaceStore, mut st: AppState, now: i64) needs { std.sys.Fs } fails { bsqlite.Error } {
+    if !st.dirty_since_save { return }
+    let body = st.editor.to_text()
+    if st.active_note_kind != "daily" && st.editor.lines[0].starts_with("# ") {
+        let title = st.parsed_lines[0].title
+        if !title.is_empty() { st.active_note_title = title.clone() }
+    }
+    let saved = db.save_note_cas(st.active_note_id, st.active_note_kind, st.active_note_title, body, now, .Some(st.active_rev)) catch {
+        RevisionConflict { .. } => {
+            let title = st.active_note_title
+            let copy = create_note(mut db, "notes/conflict-$now", "Conflict: $title", body, now)?
+            let conflict_id = copy.id.clone()
+            upsert_cache(mut st, move copy)
+            st.editor.mark_clean()
+            st.dirty_since_save = false
+            st.status_msg = "External edit detected. Saved your copy to $conflict_id."
+            load_notes(mut db, mut st)?
+            return
+        }
+        bsqlite.Error.Usage | bsqlite.Error.Constraint => {
+            let title = st.active_note_title
+            let copy = create_note(mut db, "notes/conflict-$now", "Conflict: $title", body, now)?
+            let conflict_id = copy.id.clone()
+            upsert_cache(mut st, move copy)
+            st.editor.mark_clean()
+            st.dirty_since_save = false
+            st.status_msg = "Could not overwrite note. Saved your copy to $conflict_id."
+            load_notes(mut db, mut st)?
+            return
+        }
+        _ => ?
+    }
+    st.active_rev = saved.rev
+    st.editor.mark_clean()
+    st.dirty_since_save = false
+    st.status_msg = ""
+    let _ = refresh_external(mut db, mut st)?
+}
+
+priv fn handle_effect(mut db: WorkspaceStore, mut st: AppState, move effect: ReduceEffect, home: str, now: i64) -> bool needs { std.sys.Fs } fails { bsqlite.Error } {
+    let was_dirty = st.dirty_since_save
+    save_active(mut db, mut st, now)?
+    let notice = if was_dirty { st.status_msg.clone() } else { "" }
+    match move effect {
+        .OpenNote(id) => {
+            open_note(mut db, mut st, id, home)?
+            st.main_view = .Editor
+        }
+        .Capture(text) => {
+            let item = append_input(mut db, note_id(st.today), "- [ ] $text")?
+            let _ = save_input(mut db, item, now) catch {
+                RevisionConflict { .. } => fail bsqlite.Error.Busy, _ => ?
+            }
+            let _ = refresh_external(mut db, mut st)?
+            st.overlay = .Closed
+            st.capture_text = ""
+        }
+        .Task(id, line, edit) => {
+            let original: Option<str> = .None
+            for doc in st.search_docs {
+                if doc.id == id {
+                    original = split_lines(doc.body).get_cloned(line)
+                    break
+                }
+            }
+            let _ = change_task(mut db, id, line, edit, st.today, now, .None, original) catch {
+                RevisionConflict { .. } => {
+                    let _ = refresh_external(mut db, mut st)?
+                    st.status_msg = "Task changed elsewhere. Try again."
+                    fail bsqlite.Error.Busy
+                }
+                e => {
+                    let _ = refresh_external(mut db, mut st)?
+                    st.status_msg = "Could not edit task: $e"
+                    fail e
+                }
+            }
+            let _ = refresh_external(mut db, mut st)?
+        }
+        .CreateNewNote => {
+            st.main_view = .Editor
+            let body = if load_template(mut db, home, "note") is .Some(tmpl) {
+                expand_template(tmpl, "Untitled", st.today)
+            } else { "# Untitled\n\n" }
+            let saved = create_note(mut db, "notes/$now", "Untitled", body, now)?
+            let _ = refresh_external(mut db, mut st)?
+            open_note(mut db, mut st, saved.id, home)?
+            st.editor_mode = .Edit
+            st.editor.set_cursor(Pos { line: 0, col: 2 }, false)
+            st.editor.move_line_end(true)
+        }
+        .RenameNote(new_id) => {
+            let old_id = st.active_note_id.clone()
+            let res = db.rename_note(old_id, new_id, .None, now, .Some(st.active_rev)) catch {
+                RevisionConflict { .. } => {
+                    let _ = refresh_external(mut db, mut st)?
+                    st.status_msg = "Note changed elsewhere. Try renaming again."
+                    fail bsqlite.Error.Busy
+                }
+                e => {
+                    st.status_msg = "Could not rename note: $e"
+                    fail e
+                }
+            }
+            load_notes(mut db, mut st)?
+            open_note(mut db, mut st, res.new_id, home)?
+            st.status_msg = "Renamed to ${res.new_id} (${res.links_updated} links updated)"
+        }
+        .LoadRevisions => {
+            st.revisions = db.list_revisions(st.active_note_id)?
+            st.overlay = .Revisions
+            st.rev_diff_text = ""
+            st.can_restore = false
+            let index = if st.revisions.len() > 1 { 1u64 } else { 0u64 }
+            select_revision(mut st, index)
+        }
+        .ExportMd => {
+            let count = db.export_markdown_dir("$home/Export-$now")?
+            st.status_msg = "Exported $count notes to Export-$now"
+        }
+        .BackupDb => {
+            db.backup_copy("$home/Backup-$now.sqlite")?
+            st.status_msg = "Saved Backup-$now.sqlite"
+        }
+        .Quit => return false
+        .CopyClipboard(_) | .PasteClipboard | .SaveActive | .None => {}
+    }
+    if !notice.is_empty() { st.status_msg = notice }
+    true
+}
+
+priv fn on_msg(mut st: AppState, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> {
+    push_effect(mut st, reduce(mut st, move msg))
+    move cmds
+}
+
+priv fn window_theme(dark: bool) -> ui.tokens.Theme {
+    if dark { .Dark } else { .Light }
+}
+
+priv fn editor_id() -> ui.Id {
+    ui.key("studio").child("panes").child("center").child("editor")
+}
+
+priv fn focus_input(mut w: ui.Scene<Msg>, mut st: AppState) {
+    if st.overlay == .Closed && st.find_open {
+        let fid = find_bar_id()
+        if w.focused() != fid { w.input_with(mut st, .Focus { id: fid }, draw_app, on_msg) }
+        return
+    }
+    if st.overlay == .Closed && st.editor_mode == .Read { return }
+    let id = if st.overlay is .Search | .Capture | .Rename {
+        ui.key("studio").child("overlay").child("panel").child("query")
+    } else { editor_id() }
+    if !(st.overlay is .Revisions | .Themes) && (st.main_view == .Editor || st.overlay != .Closed) && w.focused() != id {
+        w.input_with(mut st, .Focus { id }, draw_app, on_msg)
+    }
+}
+
+priv fn sync_viewport(mut w: ui.Scene<Msg>, mut st: AppState) {
+    if st.overlay == .Closed && st.editor_mode == .Read {
+        if st.reader_scroll_line is .Some(line) {
+            st.reader_scroll_line = .None
+            let rp = ui.key("studio").child("panes").child("center").child("read_page")
+            if w.rect_of(rp.index(line)) is .Some(r) && w.rect_of(rp) is .Some(page_r) {
+                let target = std.num.max(0.0, r.y - page_r.y + w.scroll_of(rp) - 16.0)
+                let dy = target - w.scroll_of(rp)
+                if dy != 0.0 {
+                    let _ = w.eph.scroll_by(rp, dy, 100000.0, w.now_ns)
+                    w.invalidate()
+                }
+            }
+        }
+        return
+    }
+    let page = editor_id().child("page")
+    if w.rect_of(page) is .Some(rect) {
+        if rect.h != st.viewport_h || rect.w != st.viewport_w {
+            st.viewport_h = rect.h
+            st.viewport_w = rect.w
+            w.invalidate()
+        }
+        let max_y = std.num.max(0.0, st.editor.line_count().to_f32() * LINE_HEIGHT - rect.h)
+        st.editor_scroll_y = std.num.min(st.editor_scroll_y, max_y)
+        let dy = st.editor_scroll_y - w.scroll_of(page)
+        if dy != 0.0 {
+            let _ = w.eph.scroll_by(page, dy, max_y, w.now_ns)
+            w.invalidate()
+        }
+    }
+}
+
+priv fn studio(mut db: WorkspaceStore, opts: Options, today: DayDate, zone: time.TimeZone) -> u8 needs { std.sys.Clock, std.sys.Fs, ui.WindowHost } fails { bsqlite.Error } {
+    let stats = SessionStats { enabled: opts.stats, start_ns: std.perf.now_ns() }
+    let st = AppState.new(today, "")
+    if opts.read_mode { st.editor_mode = .Read }
+    let (last_id, last_line, last_col) = load_ui_prefs(mut db, mut st, opts)?
+    if opts.live_override is .Some(lp) { st.live_preview = lp }
+    st.themes = theme_catalog(opts.home)
+    let slug = if opts.theme.is_empty() { db.get_pref("theme")? ?? "daymark-dark" } else { opts.theme.clone() }
+    if theme_index(st.themes.view_of(), slug) is .Some(i) { st.theme_idx = i }
+    else if !opts.theme.is_empty() { fail bsqlite.Error.Usage }
+    load_notes(mut db, mut st)?
+    let initial_id = if !opts.note_init.is_empty() { opts.note_init.clone() }
+        else if !opts.headless && !last_id.is_empty() && db.get_note(last_id)?.is_some() { last_id.clone() }
+        else { note_id(today) }
+    open_note(mut db, mut st, initial_id, opts.home)?
+    if !opts.headless && opts.note_init.is_empty() && initial_id == last_id {
+        st.editor.set_cursor(Pos { line: last_line, col: last_col }, false)
+    }
+    st.nav_back.clear()
+    st.main_view = opts.main_view
+    st.overlay = opts.overlay
+    if !opts.find_init.is_empty() {
+        st.find_open = true
+        st.find_query = opts.find_init.clone()
+        refresh_find(mut st)
+    }
+    if st.overlay == .Search { filter_notes(mut st, "") }
+    if st.overlay == .Revisions { let _ = handle_effect(mut db, mut st, .LoadRevisions, opts.home, std.time.wall_ns() / 1000000)? }
+    let mode: ui.SurfaceMode = if opts.headless { .Headless {} } else { .Standard {} }
+    let sh = ui.Window.open(1280.0, 820.0, "Daymark Studio", window_theme(st.themes[st.theme_idx].dark), mode)
+    if !sh.is_open() { return 2u8 }
+    defer sh.close()
+    let images = ImageLoader {}
+    defer images.close(mut sh)
+    sync_note_images(mut images, mut sh, mut st, opts.home)
+    let w = ui.Scene.open<Msg>(640, 1280.0, 820.0)
+    let events = std.buf.filled<ui.engine.HostEvent>(32, ui.engine.HostEvent { kind: 0, mods: 0, a: 0, b: 0, t_ns: 0 })
+    let outline = ui.OutlineText { advance: 8.5 }
+    let save_at = 0i64
+    let frames = 0u64
+    let focus = true
+    let poll_at = 0i64
+    let published = std.u64.MAX
+    let published_notes = std.u64.MAX
+    let save_theme = !opts.headless && !opts.theme.is_empty()
+    let startup = true
+    let started = std.time.wall_ns() / 1000000
+    loop {
+        let now = std.time.wall_ns() / 1000000
+        let local = local_ms(zone, now)
+        let minute = ((local / 60000) % 1440).to_u16()
+        if st.now_min != minute {
+            st.now_min = minute
+            w.invalidate()
+        }
+        if !st.pending.is_empty() || (st.dirty_since_save && now >= save_at) {
+            let effects = std.mem.replace(mut st.pending, Vec.new<ReduceEffect>())
+            if effects.is_empty() { effects.push(.SaveActive) }
+            let keep_open = for effect in move effects {
+                match move effect {
+                    .CopyClipboard(text) => {
+                        if !sh.clipboard_write(text) { st.status_msg = "Could not write to the clipboard." }
+                    }
+                    .PasteClipboard => {
+                        if sh.clipboard_read() is .Some(text) && !text.is_empty() {
+                            let _ = reduce(mut st, .Input(move text))
+                            save_at = now + 800
+                        }
+                    }
+                    other => {
+                        match (try handle_effect(mut db, mut st, move other, opts.home, now)) {
+                            .Ok(open) => { if !open { break false } }
+                            .Err(e) => {
+                                if st.status_msg.is_empty() { st.status_msg = "Workspace error: $e" }
+                                save_at = now + 1000
+                                poll_at = now + 1000
+                            }
+                        }
+                    }
+                }
+            } else { true }
+            if !keep_open { break }
+            w.invalidate()
+        }
+        if !opts.headless && now >= poll_at {
+            poll_at = now + 150
+            match (try {
+                if startup {
+                    db.expire_pending_commands(started)?
+                    db.prune_agent_commands()?
+                    startup = false
+                }
+                let date = from_epoch_ms(local)
+                if date != st.today {
+                    let previous = st.today
+                    st.today = date
+                    load_notes(mut db, mut st) catch {
+                        e => { st.today = previous; fail e }
+                    }
+                    st.month_grid = month_grid(st.cal_year, st.cal_month, date)
+                    st.parsed_rev = std.u64.MAX
+                    sync_derived(mut st)
+                    w.invalidate()
+                }
+                if save_theme {
+                    db.set_pref("theme", st.themes[st.theme_idx].slug)?
+                    save_theme = false
+                }
+                if st.prefs_dirty {
+                    save_ui_prefs(mut db, st)?
+                    st.prefs_dirty = false
+                }
+                if refresh_external(mut db, mut st)? { w.invalidate() }
+                if frames > 0 && poll_control(mut db, mut st, mut sh, opts.home, now)? {
+                    focus = true
+                    w.invalidate()
+                    poll_at = now
+                }
+                if published != st.ui_rev || published_notes != st.notes_rev {
+                    db.publish_ui_state(snapshot(st, now))?
+                    published = st.ui_rev
+                    published_notes = st.notes_rev
+                }
+            }) {
+                .Ok(_) => {}
+                .Err(e) => {
+                    st.status_msg = "Workspace error: $e"
+                    poll_at = now + 1000
+                    w.invalidate()
+                }
+            }
+        }
+        sync_note_images(mut images, mut sh, mut st, opts.home)
+        sync_viewport(mut w, mut st)
+        if opts.headless || opts.frames > 0 { w.invalidate() }
+        let step_start = std.perf.now_ns()
+        let kind = w.step_host_with(st, mut sh, draw_app)
+        if !(kind is .Idle) {
+            let _ = sh.present(mut w, kind, w.wants_frame())
+            record_frame_stat(mut stats, std.perf.now_ns() - step_start)
+        }
+        if focus { focus_input(mut w, mut st); focus = false }
+        frames += 1
+        if (opts.headless || opts.frames > 0) && frames >= std.num.max(1u64, opts.frames) {
+            if opts.headless && !sh.screenshot(opts.png) { fail bsqlite.Error.Io }
+            break
+        }
+        let old_theme = st.theme_idx
+        let rev = st.editor.rev
+        let before = st.ui_rev
+        let into = std.buf.slice_mut<ui.engine.HostEvent>(mut events, 0, 32)
+        let wait_ms = if opts.headless || w.wants_frame() || now >= poll_at { 12u64 } else { 150u64 }
+        if !sh.poll_inputs_with(wait_ms, mut into, mut w, mut st, outline, draw_app, on_msg) { break }
+        if st.theme_idx != old_theme {
+            let _ = sh.set_theme(window_theme(st.themes[st.theme_idx].dark))
+            save_theme = true
+            poll_at = now
+        }
+        if st.editor.rev != rev { save_at = std.time.wall_ns() / 1000000 + 800 }
+        focus = st.ui_rev != before
+    }
+    if !opts.headless {
+        let attempts = 0u64
+        loop {
+            let now = std.time.wall_ns() / 1000000
+            match (try {
+                save_active(mut db, mut st, now)?
+                if save_theme { db.set_pref("theme", st.themes[st.theme_idx].slug)? }
+                save_ui_prefs(mut db, st)?
+                let state = snapshot(st, now)
+                state.running = false
+                db.publish_ui_state(state)?
+            }) {
+                .Ok(_) => break
+                .Err(e) => {
+                    st.status_msg = "Workspace error on exit: $e"
+                    attempts += 1
+                    if attempts >= 3 { return 1u8 }
+                    std.sys.Clock.sleep(std.time.millis(1000))
+                }
+            }
+        }
+    }
+    let _ = write_session_stats(opts.home, stats)
+    0u8
+}
