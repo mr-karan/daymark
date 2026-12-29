@@ -78,7 +78,7 @@ priv fn doctor(mut db: WorkspaceStore, home: str, repair: bool, now: i64) -> u8 
     if repair {
         rebuild_index(mut db.db)?
         print_line("Rebuilt FTS5 index and verified integrity")
-    } else if (try check_index(mut db.db)) is .Err(_) {
+    } else if (try db.db.transaction(|mut tx: bsqlite.Database| { check_index(mut tx)? })) is .Err(_) {
         print_line("FTS5 index is inconsistent. Run doctor --repair.")
         issues += 1
     } else { print_line("FTS5 integrity ok") }

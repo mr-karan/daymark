@@ -1,6 +1,6 @@
 namespace daymark
 
-// Plain doctor uses a pinned reader. The FTS5 integrity command requires a writer.
+// Runs inside a read transaction so notes, docsize, and MATCH queries share one snapshot.
 priv fn check_index(mut db: bsqlite.Database) needs { std.sys.Fs } fails { bsqlite.Error } {
     let notes = db.query("SELECT rowid,title,body FROM notes ORDER BY rowid")?
     let sizes = db.query("SELECT id,hex(sz) FROM notes_fts_docsize ORDER BY id")?
