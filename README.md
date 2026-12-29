@@ -21,7 +21,7 @@ Your notes stay on your computer. Daymark works offline on macOS and Linux.</p>
 
 ## Download and install
 
-Choose your package on [Releases](https://github.com/mr-karan/daymark/releases). This guide covers the v0.2 preview. Use the version number on your download in place of `0.2.0` in the examples.
+Choose your package on [Releases](https://github.com/mr-karan/daymark/releases). v0.2 isn’t released yet. The `0.2.0` filenames below are planned for `v0.2.0-blood.1`. Use the version number on your download in place of `0.2.0` in the examples.
 
 ### macOS 15 or later on Apple Silicon
 

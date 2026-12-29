@@ -59,7 +59,7 @@
 <h2 id="ids">Note IDs and files</h2>
 <p>The note ID <code>projects/River Guide</code> becomes <code>projects/River Guide.md</code> on export. Daily notes use <code>daily/YYYY-MM-DD</code>. A note’s Markdown holds its tasks, times, tags and links. Card colors and pins live separately in the database.</p>
 <h2 id="backup">Back up and restore</h2>
-<p>Save open edits. Use <strong>Back up database</strong> in the sidebar or choose a new filename for a standalone SQLite copy.</p>
+<p>Save open edits. Use <strong>Back up workspace</strong> in the sidebar or choose a new filename for a standalone SQLite copy.</p>
 <pre><code>daymark --backup "$HOME/daymark-backup.sqlite"</code></pre>
 <p>Keep the workspace’s <code>assets/</code>, <code>themes/</code> and <code>templates/</code> folders with the backup. SQLite can hold recent writes in the WAL, so copying a live <code>daymark.sqlite</code> alone can miss changes.</p>
 <p>Test a restore in a fresh folder. Copy any saved folders alongside the database before opening it.</p>

@@ -5,7 +5,7 @@ description: Read and edit a local Daymark workspace (daily notes, tasks, time b
 
 # Daymark
 
-Daymark is a local-first Markdown planner and notes app. One `daymark` binary serves one workspace at a time (`--home <dir>`; default `~/Library/Application Support/Daymark` on macOS, `${XDG_DATA_HOME:-~/.local/share}/daymark` on Linux). Canonical IDs are lowercase paths (`daily/YYYY-MM-DD`, `projects/...`, `notes/...`); segments stay `<= 200` bytes and total IDs `<= 240` bytes.
+Daymark is a local-first Markdown planner and notes app. One `daymark` binary serves one workspace at a time (`--home <dir>`; default `~/Library/Application Support/Daymark` on macOS, `${XDG_DATA_HOME:-~/.local/share}/daymark` on Linux). Daily IDs are lowercase `daily/YYYY-MM-DD`. Other IDs (`projects/River Guide`, `notes/...`) are case-sensitive, so copy them exactly from tool results; segments stay `<= 200` bytes and total IDs `<= 240` bytes.
 
 Connect an MCP client with `daymark mcp --read-only --home <dir>` (recommended) or `daymark mcp --home <dir>` for write access. `--read-only` omits write and desktop-control tools from `tools/list`. `daymark mcp setup --format claude|codex|cursor|opencode|json --read-only --home <dir>` prints client config; `daymark mcp prompt` prints setup instructions.
 

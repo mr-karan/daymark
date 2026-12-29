@@ -16,7 +16,7 @@ fi
 mkdir -p "$root/out"
 work="$(mktemp -d "$root/out/site-shots.XXXXXXXX")"
 trap 'rm -rf "$work"' EXIT
-mkdir -p "$work/full" "$work/shots" "$work/md/notes" "$work/home/assets" "$work/brand"
+mkdir -p "$work/full" "$work/shots" "$work/md/notes" "$work/md/assets" "$work/brand"
 
 capture() {
   local name="$1" width
@@ -41,7 +41,7 @@ capture daymark-agent --theme daymark-dark --agent-setup
 capture nord-themes --theme nord --themes
 capture catppuccin-mocha --theme catppuccin-mocha
 
-cp "$root/assets/brand/daymark-logo.png" "$work/home/assets/logo.png"
+cp "$root/assets/brand/daymark-logo.png" "$work/md/assets/logo.png"
 cat > "$work/md/notes/Ferry crossings.md" <<'MD'
 # Ferry crossings
 

@@ -185,7 +185,7 @@
     "url": "getting-started.html#finish",
     "level": 2,
     "heading": "Finish the task",
-    "text": "Open Open Tasks and choose Today . Check the review, then choose Done to find it again. The same task is checked in the daily note. Next, make a weekly task or save a backup .",
+    "text": "Open Tasks and choose Today . Check the review, then choose Done to find it again. The same task is checked in the daily note. Next, make a weekly task or save a backup .",
     "page": "Your first day"
   },
   {
@@ -213,7 +213,7 @@
     "url": "how-daymark-works.html#backup",
     "level": 2,
     "heading": "Back up and restore",
-    "text": "Save open edits. Use Back up database in the sidebar or choose a new filename for a standalone SQLite copy. daymark --backup \"$HOME/daymark-backup.sqlite\" Keep the workspace’s assets/ , themes/ and templates/ folders with the backup. SQLite can hold recent writes in the WAL, so copying a live daymark.sqlite alone can miss changes. Test a restore in a fresh folder. Copy any saved folders alongside the database before opening it. restored=\"$(mktemp -d)\" cp \"$HOME/daymark-backup.sqlite\" \"$restored/daymark.sqlite\" daymark --home \"$restored\" doctor daymark --home \"$restored\" For a synced workspace, follow the server recovery steps before reconnecting.",
+    "text": "Save open edits. Use Back up workspace in the sidebar or choose a new filename for a standalone SQLite copy. daymark --backup \"$HOME/daymark-backup.sqlite\" Keep the workspace’s assets/ , themes/ and templates/ folders with the backup. SQLite can hold recent writes in the WAL, so copying a live daymark.sqlite alone can miss changes. Test a restore in a fresh folder. Copy any saved folders alongside the database before opening it. restored=\"$(mktemp -d)\" cp \"$HOME/daymark-backup.sqlite\" \"$restored/daymark.sqlite\" daymark --home \"$restored\" doctor daymark --home \"$restored\" For a synced workspace, follow the server recovery steps before reconnecting.",
     "page": "How Daymark works"
   },
   {
@@ -521,7 +521,7 @@
     "url": "shortcuts.html#views",
     "level": 2,
     "heading": "Views",
-    "text": "Action macOS Linux Editor Cmd+1 Ctrl+1 Open Tasks Cmd+2 Ctrl+2 Weekly Review Cmd+3 Ctrl+3 People & Tags Cmd+4 Ctrl+4 Project Board Cmd+5 Ctrl+5 Cards Cmd+6 Ctrl+6",
+    "text": "Action macOS Linux Editor Cmd+1 Ctrl+1 Tasks Cmd+2 Ctrl+2 Weekly Review Cmd+3 Ctrl+3 People & Tags Cmd+4 Ctrl+4 Project Board Cmd+5 Ctrl+5 Cards Cmd+6 Ctrl+6",
     "page": "Keyboard shortcuts"
   },
   {
@@ -619,7 +619,7 @@
     "url": "tasks-projects.html#due",
     "level": 2,
     "heading": "Filter work by date",
-    "text": "Open Open Tasks with Cmd+2 or Ctrl+2. Each checkbox belongs to its original note. Add a due date and priority on that line. - [ ] Confirm the ferry with @maya !!! due:2027-01-08 - [ ] Order paper !! #design - [ ] Collect reference photos ! Use !!! for high, !! for medium and ! for low. Daymark also recognizes @2027-01-08 and >2027-01-08 as dates. A task without an explicit date inherits its daily note’s date. Other undated tasks appear in Someday . Use Overdue , Today or Upcoming for dated open tasks. The Tasks view collects work across daily notes and projects.",
+    "text": "Open Tasks with Cmd+2 or Ctrl+2. Each checkbox belongs to its original note. Add a due date and priority on that line. - [ ] Confirm the ferry with @maya !!! due:2027-01-08 - [ ] Order paper !! #design - [ ] Collect reference photos ! Use !!! for high, !! for medium and ! for low. Daymark also recognizes @2027-01-08 and >2027-01-08 as dates. A task without an explicit date inherits its daily note’s date. Other undated tasks appear in Someday . Use Overdue , Today or Upcoming for dated open tasks. The Tasks view collects work across daily notes and projects.",
     "page": "Tasks, projects & recurrence"
   },
   {
