@@ -1,0 +1,83 @@
+<!doctype html>
+<html lang="en" data-theme="dark">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Daily notes &amp; timeline · Daymark Docs</title>
+  <meta name="description" content="A time range in a daily note creates a block on the timeline. Move the block to change the text.">
+  <script src="../theme-init.js"></script>
+  <link rel="icon" href="../assets/brand/favicon.png">
+  <link rel="stylesheet" href="../styles.css">
+  <link rel="stylesheet" href="./docs.css">
+  <script defer src="../app.js"></script>
+  <script defer src="./docs.js"></script>
+</head>
+<body>
+<a href="#content" class="skip">Skip to content</a>
+<header><div class="bar">
+  <a class="brand" href="../index.html"><img src="../assets/brand/daymark-mark-64.png" srcset="../assets/brand/daymark-mark-128.png 2x" alt="" width="36" height="36">Daymark</a>
+  <a href="./index.html" class="home">Docs</a>
+  <button id="search-open" hidden>Search <kbd>Ctrl K</kbd></button>
+  <button id="theme" hidden>Light</button>
+  <button id="menu" aria-controls="sidebar" aria-expanded="false" hidden>Menu</button>
+</div></header>
+<div class="shell">
+<nav id="sidebar" aria-label="Docs">
+<strong>Start here</strong>
+<a href="index.html">Documentation</a>
+<a href="install.html">Install Daymark</a>
+<a href="getting-started.html">Your first day</a>
+<a href="how-daymark-works.html">How Daymark works</a>
+<strong>Plan &amp; write</strong>
+<a href="daily-notes.html" aria-current="page">Daily notes &amp; timeline</a>
+<a href="editor-modes.html">Editor modes</a>
+<a href="omnisearch.html">Omnisearch &amp; Find</a>
+<a href="cards.html">Cards &amp; slash menu</a>
+<a href="tasks-projects.html">Tasks, projects &amp; recurrence</a>
+<a href="themes.html">Themes &amp; templates</a>
+<strong>Connect &amp; share</strong>
+<a href="mcp-agents.html">Agents &amp; MCP</a>
+<a href="publishing.html">Static publishing</a>
+<a href="sync.html">Self-hosted sync</a>
+<strong>Reference</strong>
+<a href="shortcuts.html">Keyboard shortcuts</a>
+<a href="cli.html">CLI reference</a>
+<strong>About &amp; help</strong>
+<a href="security.html">Security &amp; offline seal</a>
+<a href="troubleshooting.html">Troubleshooting &amp; FAQ</a>
+</nav>
+<main id="content">
+<p class="eyebrow">Daymark · v0.2</p>
+<h1>Daily notes &amp; timeline</h1>
+<p class="intro">A time range in a daily note creates a block on the timeline. Move the block to change the text.</p>
+<h2 id="calendar">Choose a day</h2>
+<p>Click a calendar date to open its daily note. Use Cmd+[ and Cmd+] on macOS or Ctrl+[ and Ctrl+] on Linux to step one day. <strong>Today</strong> returns to the current date.</p>
+<h2 id="timeline">Schedule a task</h2>
+<p>Add a 24-hour range to a checkbox line. Put each block on its own line.</p>
+<pre><code>- [ ] 09:00-10:30 Draw the route for [[River Guide]] #design
+- [ ] 10:00-10:15 Check the crossing with @maya</code></pre>
+<p>Open <strong>Timeline</strong> on the right. Overlapping times occupy separate lanes. Drag on empty space to create a block. Drag its body to move it or its edge to resize it.</p>
+<figure><a href="../assets/shots/daymark-dark-2560.png"><img loading="lazy" src="../assets/shots/daymark-dark-1280.png" srcset="../assets/shots/daymark-dark-1280.png 1280w, ../assets/shots/daymark-dark-2560.png 2560w" sizes="(max-width: 760px) 96vw, 740px" alt="The River Guide task occupies 90 minutes on the timeline." width="2560" height="1640"></a><figcaption>The River Guide task occupies 90 minutes on the timeline.</figcaption></figure>
+<h2 id="capture">Capture a task for today</h2>
+<p>Press Cmd+J or Ctrl+J, enter <code>Check the last ferry</code> and press Enter. Quick Capture appends a checkbox to today’s note even when you’re in a project.</p>
+<h2 id="review">Review the week</h2>
+<p>Open <strong>Weekly Review</strong> with Cmd+3 or Ctrl+3. Use <strong>People &amp; Tags</strong> to collect work that mentions <code>@maya</code> or <code>#design</code>. See <a href="tasks-projects.html">due dates and recurring tasks</a> for work that spans days.</p>
+<nav class="pager" aria-label="Adjacent pages">
+<a rel="prev" href="how-daymark-works.html">← How Daymark works</a>
+<a rel="next" href="editor-modes.html">Editor modes →</a>
+</nav>
+</main>
+<nav class="toc" aria-label="On this page">
+<strong>On this page</strong>
+<a href="#calendar">Choose a day</a>
+<a href="#timeline">Schedule a task</a>
+<a href="#capture">Capture a task for today</a>
+<a href="#review">Review the week</a>
+</nav>
+</div>
+<dialog aria-label="Search documentation">
+  <div class="query"><input id="query" type="search" placeholder="Search the docs" aria-label="Search the docs" autofocus><button id="close">Close</button></div>
+  <div id="results" aria-live="polite"></div>
+</dialog>
+</body>
+</html>

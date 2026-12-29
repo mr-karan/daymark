@@ -1,0 +1,123 @@
+<!doctype html>
+<html lang="en" data-theme="dark">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>CLI reference · Daymark Docs</title>
+  <meta name="description" content="Run daymark --help for the option list. Use --home DIR to select the folder containing daymark.sqlite.">
+  <script src="../theme-init.js"></script>
+  <link rel="icon" href="../assets/brand/favicon.png">
+  <link rel="stylesheet" href="../styles.css">
+  <link rel="stylesheet" href="./docs.css">
+  <script defer src="../app.js"></script>
+  <script defer src="./docs.js"></script>
+</head>
+<body>
+<a href="#content" class="skip">Skip to content</a>
+<header><div class="bar">
+  <a class="brand" href="../index.html"><img src="../assets/brand/daymark-mark-64.png" srcset="../assets/brand/daymark-mark-128.png 2x" alt="" width="36" height="36">Daymark</a>
+  <a href="./index.html" class="home">Docs</a>
+  <button id="search-open" hidden>Search <kbd>Ctrl K</kbd></button>
+  <button id="theme" hidden>Light</button>
+  <button id="menu" aria-controls="sidebar" aria-expanded="false" hidden>Menu</button>
+</div></header>
+<div class="shell">
+<nav id="sidebar" aria-label="Docs">
+<strong>Start here</strong>
+<a href="index.html">Documentation</a>
+<a href="install.html">Install Daymark</a>
+<a href="getting-started.html">Your first day</a>
+<a href="how-daymark-works.html">How Daymark works</a>
+<strong>Plan &amp; write</strong>
+<a href="daily-notes.html">Daily notes &amp; timeline</a>
+<a href="editor-modes.html">Editor modes</a>
+<a href="omnisearch.html">Omnisearch &amp; Find</a>
+<a href="cards.html">Cards &amp; slash menu</a>
+<a href="tasks-projects.html">Tasks, projects &amp; recurrence</a>
+<a href="themes.html">Themes &amp; templates</a>
+<strong>Connect &amp; share</strong>
+<a href="mcp-agents.html">Agents &amp; MCP</a>
+<a href="publishing.html">Static publishing</a>
+<a href="sync.html">Self-hosted sync</a>
+<strong>Reference</strong>
+<a href="shortcuts.html">Keyboard shortcuts</a>
+<a href="cli.html" aria-current="page">CLI reference</a>
+<strong>About &amp; help</strong>
+<a href="security.html">Security &amp; offline seal</a>
+<a href="troubleshooting.html">Troubleshooting &amp; FAQ</a>
+</nav>
+<main id="content">
+<p class="eyebrow">Daymark · v0.2</p>
+<h1>CLI reference</h1>
+<p class="intro">Run daymark --help for the option list. Use --home DIR to select the folder containing daymark.sqlite.</p>
+<h2 id="desktop">Desktop options</h2>
+<p>On macOS, use the <a href="install.html#terminal">app executable</a>. The following examples assume that <code>daymark</code> resolves in your shell.</p>
+<pre><code>daymark --version
+daymark --note "projects/River Guide" --read
+daymark --view cards --theme daymark-light
+daymark --palette river
+daymark --find ferry
+daymark --help-ui
+daymark --agent-setup</code></pre>
+<p><code>--view</code> accepts <code>editor</code>, <code>tasks</code>, <code>review</code>, <code>people</code>, <code>board</code> or <code>cards</code>. Use <code>--source</code> or <code>--live</code> for editing. <code>--capture</code>, <code>--themes</code> and <code>--revisions</code> open overlays.</p>
+<h2 id="doctor">Doctor and stats</h2>
+<pre><code>daymark doctor
+daymark stats
+daymark stats --json</code></pre>
+<p><code>doctor</code> checks SQLite, FTS5 search integrity, IDs, desktop state and custom themes. Close the desktop and back up first. <code>daymark doctor --repair</code> rebuilds the search index and clears a running flag stale for more than two minutes. It leaves note content and theme files alone.</p>
+<p><code>stats</code> reports notes by kind, pinned and archived counts, tasks, tags, people, revisions and schema version. Both commands require an existing workspace.</p>
+<h2 id="files">Workspace files and publishing</h2>
+<pre><code>daymark --export-md ./markdown
+daymark --home ./trial --import-md ./markdown
+daymark --backup ./snapshot.sqlite
+daymark --home ./trial publish ./public --title "Field Notes" --base-url https://example.org/notes/</code></pre>
+<p>See <a href="how-daymark-works.html#markdown">import and export</a> and <a href="publishing.html">publish</a> for <code>--include-daily</code>, <code>--clean</code> and the five <code>--deploy</code> targets. <a href="sync.html">daymark-sync</a> is a separate executable.</p>
+<h2 id="mcp">MCP over stdio</h2>
+<pre><code>daymark mcp prompt
+daymark mcp setup --format claude --read-only
+daymark mcp --read-only</code></pre>
+<p>The first two print instructions or configuration. The last waits for JSON-RPC requests. <code>--format</code> accepts <code>claude</code>, <code>codex</code>, <code>cursor</code>, <code>opencode</code> or <code>json</code> (default). Omit <code>--read-only</code> for write access. <a href="mcp-agents.html">Configure a client</a>.</p>
+<h2 id="ctl">Control the desktop with ctl</h2>
+<p>Use the same home as the running desktop. A queued result means the request is pending. Check state before repeating an action.</p>
+<pre><code>daymark ctl state
+daymark ctl open "projects/River Guide"
+daymark ctl view editor
+daymark ctl theme nord
+daymark ctl send open_find '{"text":"river"}'
+daymark ctl send close_overlays '{}'
+daymark ctl capture "Check ferry times"
+daymark ctl screenshot review.png</code></pre>
+<p>Capture adds a task to today. Use a fresh PNG filename without directory separators. Screenshots go under <code>screenshots/</code> in the workspace.</p>
+<h2 id="completions">Shell completions</h2>
+<p>Print the script for your shell. Load it through your shell’s completion system.</p>
+<pre><code>daymark completions zsh
+daymark completions bash
+daymark completions fish</code></pre>
+<h2 id="bench">Benchmark and headless rendering</h2>
+<pre><code>daymark --bench 5
+daymark --home "$(mktemp -d)" --headless-render sample.png --frames 3</code></pre>
+<p>Measured on an Apple M2 Pro, macOS arm64, commit <code>ada0d55</code>, Blood 0.0.26 release build. This checkout reports <code>daymark 0.1.0</code>. The packaged executable measured 8,202,800 bytes and the bundle files totaled 9,601,975 bytes.</p>
+<p>Five runs of the packaged app with fresh homes under <code>/usr/bin/time -l</code> gave a median peak RSS of 85,917,696 bytes (85.62 to 86.31 MB). Each rendered three frames.</p>
+<p>Across five samples, <code>ui_scene_redraw</code> took a median 375.542 µs (356.542 to 467.166 µs) with zero warm allocations. This times a warmed headless scene step with outline text, excluding display and GPU presentation. All benchmark error counts were zero.</p>
+<nav class="pager" aria-label="Adjacent pages">
+<a rel="prev" href="shortcuts.html">← Keyboard shortcuts</a>
+<a rel="next" href="security.html">Security &amp; offline seal →</a>
+</nav>
+</main>
+<nav class="toc" aria-label="On this page">
+<strong>On this page</strong>
+<a href="#desktop">Desktop options</a>
+<a href="#doctor">Doctor and stats</a>
+<a href="#files">Workspace files and publishing</a>
+<a href="#mcp">MCP over stdio</a>
+<a href="#ctl">Control the desktop with ctl</a>
+<a href="#completions">Shell completions</a>
+<a href="#bench">Benchmark and headless rendering</a>
+</nav>
+</div>
+<dialog aria-label="Search documentation">
+  <div class="query"><input id="query" type="search" placeholder="Search the docs" aria-label="Search the docs" autofocus><button id="close">Close</button></div>
+  <div id="results" aria-live="polite"></div>
+</dialog>
+</body>
+</html>

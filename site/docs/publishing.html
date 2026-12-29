@@ -1,0 +1,104 @@
+<!doctype html>
+<html lang="en" data-theme="dark">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Static publishing · Daymark Docs</title>
+  <meta name="description" content="Generate a searchable site with a page for each included note. Review the files locally before sharing them.">
+  <script src="../theme-init.js"></script>
+  <link rel="icon" href="../assets/brand/favicon.png">
+  <link rel="stylesheet" href="../styles.css">
+  <link rel="stylesheet" href="./docs.css">
+  <script defer src="../app.js"></script>
+  <script defer src="./docs.js"></script>
+</head>
+<body>
+<a href="#content" class="skip">Skip to content</a>
+<header><div class="bar">
+  <a class="brand" href="../index.html"><img src="../assets/brand/daymark-mark-64.png" srcset="../assets/brand/daymark-mark-128.png 2x" alt="" width="36" height="36">Daymark</a>
+  <a href="./index.html" class="home">Docs</a>
+  <button id="search-open" hidden>Search <kbd>Ctrl K</kbd></button>
+  <button id="theme" hidden>Light</button>
+  <button id="menu" aria-controls="sidebar" aria-expanded="false" hidden>Menu</button>
+</div></header>
+<div class="shell">
+<nav id="sidebar" aria-label="Docs">
+<strong>Start here</strong>
+<a href="index.html">Documentation</a>
+<a href="install.html">Install Daymark</a>
+<a href="getting-started.html">Your first day</a>
+<a href="how-daymark-works.html">How Daymark works</a>
+<strong>Plan &amp; write</strong>
+<a href="daily-notes.html">Daily notes &amp; timeline</a>
+<a href="editor-modes.html">Editor modes</a>
+<a href="omnisearch.html">Omnisearch &amp; Find</a>
+<a href="cards.html">Cards &amp; slash menu</a>
+<a href="tasks-projects.html">Tasks, projects &amp; recurrence</a>
+<a href="themes.html">Themes &amp; templates</a>
+<strong>Connect &amp; share</strong>
+<a href="mcp-agents.html">Agents &amp; MCP</a>
+<a href="publishing.html" aria-current="page">Static publishing</a>
+<a href="sync.html">Self-hosted sync</a>
+<strong>Reference</strong>
+<a href="shortcuts.html">Keyboard shortcuts</a>
+<a href="cli.html">CLI reference</a>
+<strong>About &amp; help</strong>
+<a href="security.html">Security &amp; offline seal</a>
+<a href="troubleshooting.html">Troubleshooting &amp; FAQ</a>
+</nav>
+<main id="content">
+<p class="eyebrow">Daymark · v0.2</p>
+<h1>Static publishing</h1>
+<p class="intro">Generate a searchable site with a page for each included note. Review the files locally before sharing them.</p>
+<h2 id="prepare">Choose what to share</h2>
+<p>Use a dedicated workspace containing only public material. Daymark excludes daily notes by default. Other notes, including archived cards, can appear in the site and its full-text search files. Check links and local images for private details.</p>
+<p>Set <code>home</code> to your public workspace. Choose an empty output folder outside the workspace. Replace the example URL with your final site URL, including any project path.</p>
+<pre><code>home="$HOME/public-daymark"
+daymark --home "$home" stats
+daymark --home "$home" publish public --title "Field Notes" --base-url https://example.org/notes/</code></pre>
+<h2 id="preview">Review the output</h2>
+<p>Open <code>public/index.html</code>. Check note pages, headings, backlinks, tags, images and search. Inspect <code>feed.xml</code>, <code>search-index.json</code> and <code>search.js</code> before uploading. The base URL controls absolute links.</p>
+<p>Use <code>--include-daily</code> to include daily notes. Keep <code>.daymark-site</code> when regenerating a site. Daymark removes obsolete generated files. <code>--clean</code> also removes prior generated files before rewriting them.</p>
+<h2 id="deploy">Choose a deployment recipe</h2>
+<p>Use one of the following commands after setting <code>home</code> above. Each generates local files. You control when to upload them.</p>
+<h3 id="github-pages">GitHub Pages</h3>
+<pre><code>daymark --home "$home" publish pages --base-url https://example.github.io/notes/ --deploy github-pages</code></pre>
+<p>Use the contents of <code>pages/</code> as the root of a dedicated repository. Include <code>.github/workflows/deploy-notes.yml</code>. Select GitHub Actions as the Pages source. Push to main to run the workflow.</p>
+<h3 id="cloudflare">Cloudflare Workers</h3>
+<p>Use an authenticated Wrangler installation. After generating the files, check the worker name in <code>wrangler.toml</code> before running the deploy command.</p>
+<pre><code>daymark --home "$home" publish worker --base-url https://notes.example.org --deploy cloudflare
+cd worker
+wrangler deploy</code></pre>
+<p>Keep <code>.assetsignore</code> with <code>wrangler.toml</code>.</p>
+<h3 id="netlify">Netlify</h3>
+<pre><code>daymark --home "$home" publish netlify-site --base-url https://notes.example.org --deploy netlify</code></pre>
+<p>Connect a repository containing the generated files at its root. Leave the build command empty. The generated <code>netlify.toml</code> sets the publish directory to the repository root.</p>
+<h3 id="caddy">Caddy</h3>
+<p>The generated Caddyfile listens on port 8080. Review the bind address before starting it on a shared machine.</p>
+<pre><code>daymark --home "$home" publish web --deploy caddy
+cd web
+caddy run --config Caddyfile</code></pre>
+<p>Open <code>http://localhost:8080</code>. For a public host, regenerate with your public <code>--base-url</code>, then set the site address in the generated Caddyfile.</p>
+<h3 id="docker">Docker</h3>
+<pre><code>daymark --home "$home" publish container-site --deploy docker
+docker build -t daymark-notes container-site
+docker run --rm -p 127.0.0.1:8080:80 daymark-notes</code></pre>
+<p>The generated Dockerfile copies the site into nginx. Check <code>http://localhost:8080</code> and rebuild after publishing changes.</p>
+<nav class="pager" aria-label="Adjacent pages">
+<a rel="prev" href="mcp-agents.html">← Agents &amp; MCP</a>
+<a rel="next" href="sync.html">Self-hosted sync →</a>
+</nav>
+</main>
+<nav class="toc" aria-label="On this page">
+<strong>On this page</strong>
+<a href="#prepare">Choose what to share</a>
+<a href="#preview">Review the output</a>
+<a href="#deploy">Choose a deployment recipe</a>
+</nav>
+</div>
+<dialog aria-label="Search documentation">
+  <div class="query"><input id="query" type="search" placeholder="Search the docs" aria-label="Search the docs" autofocus><button id="close">Close</button></div>
+  <div id="results" aria-live="polite"></div>
+</dialog>
+</body>
+</html>

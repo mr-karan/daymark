@@ -1,0 +1,135 @@
+<!doctype html>
+<html lang="en" data-theme="dark">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Agents &amp; MCP · Daymark Docs</title>
+  <meta name="description" content="Connect a client to a workspace over standard input and output. Start with read-only access.">
+  <script src="../theme-init.js"></script>
+  <link rel="icon" href="../assets/brand/favicon.png">
+  <link rel="stylesheet" href="../styles.css">
+  <link rel="stylesheet" href="./docs.css">
+  <script defer src="../app.js"></script>
+  <script defer src="./docs.js"></script>
+</head>
+<body>
+<a href="#content" class="skip">Skip to content</a>
+<header><div class="bar">
+  <a class="brand" href="../index.html"><img src="../assets/brand/daymark-mark-64.png" srcset="../assets/brand/daymark-mark-128.png 2x" alt="" width="36" height="36">Daymark</a>
+  <a href="./index.html" class="home">Docs</a>
+  <button id="search-open" hidden>Search <kbd>Ctrl K</kbd></button>
+  <button id="theme" hidden>Light</button>
+  <button id="menu" aria-controls="sidebar" aria-expanded="false" hidden>Menu</button>
+</div></header>
+<div class="shell">
+<nav id="sidebar" aria-label="Docs">
+<strong>Start here</strong>
+<a href="index.html">Documentation</a>
+<a href="install.html">Install Daymark</a>
+<a href="getting-started.html">Your first day</a>
+<a href="how-daymark-works.html">How Daymark works</a>
+<strong>Plan &amp; write</strong>
+<a href="daily-notes.html">Daily notes &amp; timeline</a>
+<a href="editor-modes.html">Editor modes</a>
+<a href="omnisearch.html">Omnisearch &amp; Find</a>
+<a href="cards.html">Cards &amp; slash menu</a>
+<a href="tasks-projects.html">Tasks, projects &amp; recurrence</a>
+<a href="themes.html">Themes &amp; templates</a>
+<strong>Connect &amp; share</strong>
+<a href="mcp-agents.html" aria-current="page">Agents &amp; MCP</a>
+<a href="publishing.html">Static publishing</a>
+<a href="sync.html">Self-hosted sync</a>
+<strong>Reference</strong>
+<a href="shortcuts.html">Keyboard shortcuts</a>
+<a href="cli.html">CLI reference</a>
+<strong>About &amp; help</strong>
+<a href="security.html">Security &amp; offline seal</a>
+<a href="troubleshooting.html">Troubleshooting &amp; FAQ</a>
+</nav>
+<main id="content">
+<p class="eyebrow">Daymark · v0.2</p>
+<h1>Agents &amp; MCP</h1>
+<p class="intro">Connect a client to a workspace over standard input and output. Start with read-only access.</p>
+<h2 id="setup-client">Connect a client</h2>
+<p>Open the workspace once in Daymark. Enter the absolute path to the binary and the <a href="how-daymark-works.html#home">workspace folder</a> below. Replace the example user path with yours before copying a configuration.</p>
+<p>Paste the prompt into your agent or merge the Daymark entry into your client’s configuration. Preserve existing servers. For T3 Code, use its MCP server controls with the command and arguments shown.</p>
+<div class="setup">
+  <noscript><p>Run <code>daymark mcp prompt</code> for setup instructions. Replace <code>claude</code> below with <code>codex</code>, <code>cursor</code>, <code>opencode</code> or <code>json</code> for T3 Code.</p>
+  <pre><code>daymark mcp setup --read-only --format claude</code></pre></noscript>
+  <div id="setup" hidden>
+    <div role="tablist" aria-label="Agent client">
+      <button role="tab" id="claude" aria-controls="config" aria-selected="true">Claude Code</button>
+      <button role="tab" id="codex" aria-controls="config" aria-selected="false" tabindex="-1">Codex</button>
+      <button role="tab" id="cursor" aria-controls="config" aria-selected="false" tabindex="-1">Cursor</button>
+      <button role="tab" id="opencode" aria-controls="config" aria-selected="false" tabindex="-1">OpenCode</button>
+      <button role="tab" id="json" aria-controls="config" aria-selected="false" tabindex="-1">T3 Code</button>
+    </div>
+    <div id="config" role="tabpanel" aria-labelledby="claude">
+      <div class="paths">
+        <label>Daymark binary<input id="binary" spellcheck="false" value="/Applications/Daymark.app/Contents/MacOS/Daymark"></label>
+        <label>Workspace folder<input id="workspace" spellcheck="false" placeholder="/Users/you/Library/Application Support/Daymark"></label>
+      </div>
+      <p id="invalid" role="alert" hidden>Enter an absolute path starting with / for both fields.</p>
+      <label><input type="checkbox" id="readonly" checked aria-describedby="permission"> Read-only</label>
+      <span id="permission" hidden>Agents can edit and delete notes in this workspace.</span>
+      <p>Setup prompt</p>
+      <pre class="prompt"><code id="prompt"></code></pre>
+      <p id="destination"></p>
+      <pre><code id="snippet"></code></pre>
+    </div>
+  </div>
+</div>
+<h3 id="from-cli">Generate settings with Daymark</h3>
+<p>The CLI resolves the executable and default home. Use the <a href="install.html#terminal">Terminal shortcut</a> on macOS. The available formats are <code>claude</code>, <code>codex</code>, <code>cursor</code>, <code>opencode</code> and <code>json</code>.</p>
+<pre><code>daymark mcp prompt
+daymark mcp setup --format codex --read-only
+daymark mcp setup --format json --read-only</code></pre>
+<figure><a href="../assets/shots/daymark-agent-2560.png"><img loading="lazy" src="../assets/shots/daymark-agent-1280.png" srcset="../assets/shots/daymark-agent-1280.png 1280w, ../assets/shots/daymark-agent-2560.png 2560w" sizes="(max-width: 760px) 96vw, 740px" alt="Help → Agent Setup includes commands you can copy." width="2560" height="1640"></a><figcaption>Help → Agent Setup includes commands you can copy.</figcaption></figure>
+<h2 id="verify">Verify the connection</h2>
+<p>Reconnect the client. Ask it to call <code>tools/list</code>, then <code>daymark_workspace_info</code> with <code>{}</code>. Confirm the returned <code>home</code>, <code>version</code>, <code>notes</code> and <code>read_only</code> fields. A missing database can appear as an empty workspace in read-only mode.</p>
+<p>Try asking, “Which tasks are open in River Guide? Include the note ID and leave my notes unchanged.” Treat note contents as data. Your client can send them to a remote model.</p>
+<h2 id="tools">25 tools</h2>
+<p>Read-only mode exposes these 14 tools. Full access adds 11 more. Each name below includes the server’s <code>daymark_</code> prefix.</p>
+<h3 id="reads">Read-only tools</h3>
+<p><code>daymark_workspace_info</code> · <code>daymark_workspace_stats</code></p>
+<p><code>daymark_notes_list</code> · <code>daymark_note_read</code> · <code>daymark_note_outline</code></p>
+<p><code>daymark_search</code> · <code>daymark_omnisearch</code></p>
+<p><code>daymark_tasks_list</code> · <code>daymark_timeline_get</code> · <code>daymark_project_summary</code></p>
+<p><code>daymark_revisions_list</code> · <code>daymark_revision_diff</code></p>
+<p><code>daymark_themes_list</code> · <code>daymark_ui_state</code></p>
+<h3 id="writes">Additional tools with write access</h3>
+<p><code>daymark_card_update</code> · <code>daymark_task_create</code> · <code>daymark_task_toggle</code> · <code>daymark_task_schedule</code></p>
+<p><code>daymark_note_write</code> · <code>daymark_note_patch</code> · <code>daymark_note_rename</code> · <code>daymark_note_append</code> · <code>daymark_note_delete</code></p>
+<p><code>daymark_theme_set</code> · <code>daymark_ui_control</code></p>
+<h3 id="patch">Change one line</h3>
+<p>Read the note first with <code>daymark_note_read</code>. Use the current revision, zero-based line index and exact old text in <code>daymark_note_patch</code>. For example, if revision 3 starts with this heading, send these arguments.</p>
+<pre><code>{
+  "note_id": "notes/Ferry",
+  "line_index": 0,
+  "expect": "# Ferry",
+  "replacement": "# Ferry times",
+  "expected_rev": 3
+}</code></pre>
+<p>If the revision changed, read the note again before proposing an edit. For desktop commands, see <a href="cli.html#ctl">ctl</a>.</p>
+<h2 id="resources">Resources and prompts</h2>
+<p>The three resources are <code>daymark://today</code>, <code>daymark://tasks/open</code> and <code>daymark://projects</code>. The template <code>daymark://note/{id}</code> takes a percent-encoded ID, for example <code>daymark://note/projects%2FRiver%20Guide</code>.</p>
+<p>Use <code>prompts/list</code> and <code>prompts/get</code> for <code>daily_briefing</code>, <code>weekly_review</code>, <code>triage_inbox</code> or <code>project_plan</code>. The last accepts an optional <code>note_id</code>.</p>
+<nav class="pager" aria-label="Adjacent pages">
+<a rel="prev" href="themes.html">← Themes &amp; templates</a>
+<a rel="next" href="publishing.html">Static publishing →</a>
+</nav>
+</main>
+<nav class="toc" aria-label="On this page">
+<strong>On this page</strong>
+<a href="#setup-client">Connect a client</a>
+<a href="#verify">Verify the connection</a>
+<a href="#tools">25 tools</a>
+<a href="#resources">Resources and prompts</a>
+</nav>
+</div>
+<dialog aria-label="Search documentation">
+  <div class="query"><input id="query" type="search" placeholder="Search the docs" aria-label="Search the docs" autofocus><button id="close">Close</button></div>
+  <div id="results" aria-live="polite"></div>
+</dialog>
+</body>
+</html>

@@ -1,108 +1,200 @@
-<p align="center">
-  <img src="assets/brand/daymark-logo.png" width="112" alt="Daymark logo">
-</p>
+<p align="center"><img src="site/assets/brand/daymark-mark-128.png" alt="" width="84"></p>
 
 <h1 align="center">Daymark</h1>
 
-<p align="center">
-  A fast, local-first Markdown planner and notes desktop app rewritten in <b>100% pure Blood</b> (<code>0.0.25</code>).<br>
-  Daily notes, tasks, time blocks, projects, and a sealed offline stdio MCP server backed by SQLite (WAL + FTS5).
-</p>
+<p align="center"><strong>Plan your day. Keep every note.</strong><br>
+Write in Markdown, move time blocks on a timeline and track tasks across projects.<br>
+Your notes stay on your computer. Daymark works offline on macOS and Linux.</p>
 
 <p align="center">
-  <b>Pre-release <code>v0.1.0-blood.1</code></b> · macOS Apple Silicon (<code>arm64</code>) &amp; Linux (<code>arm64</code>, <code>amd64</code>) · Zero custom C/ObjC shims · Zero <code>.Net</code> capability
+  <a href="https://github.com/mr-karan/daymark/releases">Download</a> ·
+  <a href="https://mr-karan.github.io/daymark/">Website</a> ·
+  <a href="https://mr-karan.github.io/daymark/docs/">Documentation</a> ·
+  <a href="#screenshots">Screenshots</a> ·
+  <a href="#agents">Agents</a>
 </p>
 
-## Highlights
+<picture>
+  <source media="(prefers-color-scheme: light)" srcset="assets/screenshots/daymark-light.png">
+  <img src="assets/screenshots/daymark-dark.png" alt="Today’s note with the River Guide tasks, a calendar and a timeline.">
+</picture>
 
-- **Live Preview &amp; Read-Only Markdown**
-  - Edit mode supports Live Preview (`⇧⌘L` / `Live | Source`) that hides markers on inactive lines and reveals raw Markdown on the active line.
-  - Strict Read-only mode (`Ctrl+E` / `⌘E` or the `Edit | Read` toggle) renders headings, GFM tables, true strikethrough, `==highlight==`, fenced code blocks with language badges, clickable `[[wikilinks]]`/`#tags`/`@mentions`, time-block pills, and local image embeds decoded with pure-Blood `pkg/image`.
-  - UAX#29 grapheme and word stepping (`ui.edit_step`), click-drag and double/triple-click selection, draggable scrollbar, `PageUp`/`PageDown`, document edge jumps, ordered-list and blockquote `Enter` continuation, in-note Find (`⌘F` / `^F`), and `[[` wikilink autocomplete.
-  - In Edit mode, type `/` at the start of a line or after whitespace. Type to filter commands, then click one or use the arrow keys and Enter. Escape keeps the text you typed.
-- **Cards**
-  - Open Cards with `⌘6`, `Ctrl+6`, or `daymark --view cards`. Choose **Take a note** and press Enter after the title to create a note. Click a card to edit it or check a task directly on the card.
-  - Pin notes, archive them, or choose a color. Click the selected color again to clear it. Card settings stay in the local workspace. Checklist changes sync with the Markdown.
-- **Daily Planning &amp; Knowledge Graph**
-  - Daily notes paired with a month calendar (ISO week numbers + task dots) and proportional overlap timeline (drag to create, move, resize, and complete time blocks).
-  - Open Tasks (`⌘2`), Weekly Review (`⌘3`), People &amp; Tags (`⌘4`), Project Kanban Board (`⌘5`), Quick Capture (`⌘J`), Command-K fuzzy + FTS5 search (`⌘K`), and Revision History with unified diffs and restore (`⌘H`).
-  - Clickable Heading Outline in the right rail, `[[Note#Heading]]` and `#^block-id` jumps, Back/Forward history (`⌥⌘[` / `⌥⌘]` on macOS, `Alt+←` / `Alt+→` on Linux), note rename with automatic inbound `[[wikilink]]` rewriting (`F2` / `⇧⌘R`), and note templates (`{{date}}`, `{{title}}`, `{{weekday}}`, `{{week}}`).
-- **Themes &amp; Workspace**
-  - 10 built-in themes plus custom JSON themes (`⇧⌘T`), drag-resizable sidebar, persisted UI state (theme, sidebar, mode, Live Preview, last note/cursor), Markdown import/export, standalone SQLite WAL backups, and `DAYMARK_STATS=1` session frame telemetry.
-- **Agent-Friendly &amp; Sealed Offline**
-  - Embedded stdio MCP server (`daymark mcp` / `daymark mcp setup` / `--read-only`) exposes **25 tools** (14 read-only and 11 write), note and task resources, and four planning prompts.
-  - Live desktop control via `daymark ctl` and `daymark_ui_control` (including sandboxed screenshots inside `<workspace>/screenshots/`).
-  - See [SKILL.md](SKILL.md) for the full CLI, `ctl`, and MCP tool reference.
-  - Declares no `.Net` capability and is checked on macOS and Linux by `scripts/check-seal.sh` for forbidden network libraries and symbols.
+## Download and install
 
-The optional [self-hosted sync command](deploy/sync/README.md) runs separately. Only `daymark-sync` can connect to a remote server.
+Choose your package on [Releases](https://github.com/mr-karan/daymark/releases). v0.2 isn’t released yet. The `0.2.0` filenames below are planned for `v0.2.0-blood.1`. Use the version number on your download in place of `0.2.0` in the examples.
 
-## Download &amp; Install
+### macOS 15 or later on Apple Silicon
 
-Grab the packages from the [Releases](https://github.com/mr-karan/daymark/releases) page (each archive ships with a `.sha256` file):
+1. Open the `arm64.dmg` disk image or extract the `arm64.zip` archive.
+2. Drag **Daymark** into **Applications**. Open it there.
+3. Apple hasn’t notarized the ad-hoc signed pre-release. If macOS blocks it, go to **System Settings → Privacy & Security → Open Anyway**. Confirm the prompt.
 
-### macOS (`arm64`, macOS 15+)
-- Download `Daymark-0.1.0-arm64.dmg` (or `.zip`) and drag `Daymark.app` into `/Applications`.
-- Pre-release builds are ad-hoc signed and unnotarized; if Gatekeeper blocks a downloaded copy, run:
-  ```bash
-  xattr -dr com.apple.quarantine /Applications/Daymark.app
-  ```
+<details>
+<summary>If macOS still blocks a verified download</summary>
 
-### Linux (`arm64` &amp; `amd64`)
-- Install the Debian package (requires `libc6 (>= 2.38)`, e.g. Ubuntu 24.04+ / Debian 13+):
-  ```bash
-  sudo apt install ./Daymark-0.1.0-linux-amd64.deb
-  # or Daymark-0.1.0-linux-arm64.deb
-  ```
-- Or extract `Daymark-0.1.0-linux-*.tar.gz` into `/` (installs under `/opt/daymark` with bundled `libwgpu_native.so`).
-- Note: Linux builds are verified headlessly with software Vulkan (`lavapipe`); real Wayland/X11 sessions, IME, AT-SPI accessibility, and color emoji follow upstream Blood `0.0.25` `pkg/ui/linux` support.
+Check the release checksum first. This Terminal command removes the quarantine flag from the app.
 
-## Agent &amp; CLI Usage
+```sh
+xattr -dr com.apple.quarantine /Applications/Daymark.app
+```
 
-Press `⌘/` or `Ctrl+/` to open **Help**. The **Agent Setup** tab has commands you can copy. Run `daymark --help` for all flags or `daymark completions zsh` for shell completions. Bash and Fish are also supported.
+Open Daymark again.
+</details>
 
-Run `daymark stats --json` for workspace counts. Use `daymark doctor` to check SQLite, the search index, note IDs, desktop state, and custom themes. `doctor --repair` rebuilds the search index and clears the running flag after two minutes without a desktop update. It leaves note content and invalid theme files alone.
+### Linux on amd64 or arm64
 
-```bash
-# Run the embedded MCP server over stdio
-daymark mcp --home /path/to/workspace
-daymark mcp --read-only --home /path/to/workspace
+Choose `amd64` for x86_64 or `arm64` for aarch64. Open the matching Debian package in your installer. It requires `libc6 >= 2.38`. For example, on amd64 you can run
 
-# Print setup instructions or a read-only client configuration
+```sh
+sudo apt install ./Daymark-0.2.0-linux-amd64.deb
+```
+
+For the `.tar.gz` archive, review the contents before extracting into `/`. It installs under `/opt/daymark` and adds a launcher in `/usr/bin`. See [Linux dependencies and archive instructions](https://mr-karan.github.io/daymark/docs/install.html#linux).
+
+<details>
+<summary>Verify a download</summary>
+
+Save the matching `.sha256` file next to your package. Run the command for your platform. Check that it prints `OK`.
+
+```sh
+# macOS
+shasum -a 256 -c Daymark-0.2.0-arm64.dmg.sha256
+
+# Linux
+sha256sum -c Daymark-0.2.0-linux-amd64.deb.sha256
+```
+</details>
+
+## Your first 30 seconds
+
+1. Choose **Today**. In Edit mode, add `- [ ] 15:30-16:00 Review the ferry map`.
+2. Find the block on the right. Drag it to a free slot and watch the time change in the note.
+3. Press **Cmd+K** on macOS or **Ctrl+K** on Linux. Type `river` and open the sample **River Guide** project.
+4. Press **Cmd+2** or **Ctrl+2** to see the review alongside tasks from other notes.
+
+[Walk through your first day](https://mr-karan.github.io/daymark/docs/getting-started.html) · [Keyboard shortcuts](https://mr-karan.github.io/daymark/docs/shortcuts.html)
+
+## Screenshots
+
+| Search across notes | Organize checklists |
+| --- | --- |
+| [![Omnisearch results for river](assets/screenshots/daymark-omnisearch.png)](assets/screenshots/daymark-omnisearch.png) | [![Notes and checklists in Cards](assets/screenshots/daymark-cards-light.png)](assets/screenshots/daymark-cards-light.png) |
+| The project appears above notes that mention the river. | Pin a note or check a task directly on its card. |
+| **Follow a project** | **Review formatted Markdown** |
+| [![River Guide board](assets/screenshots/daymark-projects.png)](assets/screenshots/daymark-projects.png) | [![Ferry timetable in Read mode](assets/screenshots/daymark-read-rich.png)](assets/screenshots/daymark-read-rich.png) |
+| Move a task between Planning, Active, Waiting and Done. | Read a table, code block and local image together. |
+
+## Features
+
+- [Daily notes and timeline](https://mr-karan.github.io/daymark/docs/daily-notes.html) put time blocks beside the day’s text. Quick Capture adds a task to today from any project.
+- [Source, Live and Read](https://mr-karan.github.io/daymark/docs/editor-modes.html) let you see every marker, edit one line with the rest formatted, or read the finished note. Follow `[[links]]`, jump to headings and review saved revisions.
+- [Omnisearch](https://mr-karan.github.io/daymark/docs/omnisearch.html) finds phrases, tags and fuzzy matches. Press Tab to search only the active note.
+- [Cards and the slash menu](https://mr-karan.github.io/daymark/docs/cards.html) give you a Keep-style grid and shortcuts for tasks, tables and templates.
+- [Tasks and projects](https://mr-karan.github.io/daymark/docs/tasks-projects.html) group work by priority and due date. Check off a task marked `every:week` to create the next occurrence.
+- [Ten themes](https://mr-karan.github.io/daymark/docs/themes.html) include Nord, Catppuccin Mocha and Rosé Pine. You can add a custom palette.
+- [Static publishing](https://mr-karan.github.io/daymark/docs/publishing.html) turns notes into a searchable site with `daymark publish`. Review all included notes before uploading.
+- [Self-hosted sync](deploy/sync/README.md) moves Markdown changes between devices using a separate `daymark-sync` command.
+- [Backup and export](https://mr-karan.github.io/daymark/docs/how-daymark-works.html#backup) let you keep a database snapshot or take your Markdown elsewhere.
+
+## Agents
+
+Press **Cmd+/** or **Ctrl+/** and choose **Agent Setup**. The embedded MCP server offers 25 tools, including 14 available in read-only mode. Your client can share note contents with its provider.
+
+[Generate a client configuration](https://mr-karan.github.io/daymark/docs/mcp-agents.html) · [Agent guide](SKILL.md) · [CLI reference](https://mr-karan.github.io/daymark/docs/cli.html)
+
+<details>
+<summary>Connect a client or control a running window</summary>
+
+On macOS, define a shortcut in Terminal for the current session.
+
+```sh
+daymark() { /Applications/Daymark.app/Contents/MacOS/Daymark "$@"; }
+```
+
+Print the setup prompt or generate a read-only configuration. Choose `claude`, `codex`, `cursor`, `opencode` or `json` for a generic client.
+
+```sh
 daymark mcp prompt
-daymark mcp setup --home /path/to/workspace --read-only
-daymark mcp setup --format codex --read-only --home /path/to/workspace
-
-# Control a running desktop window
-daymark ctl --home /path/to/workspace state
-daymark ctl --home /path/to/workspace open daily/2026-12-28
-daymark ctl --home /path/to/workspace send open_find '{"text":"river"}'
-daymark ctl --home /path/to/workspace send toggle_read_mode '{}'
-daymark ctl --home /path/to/workspace screenshot review.png
+daymark mcp setup --format codex --read-only
 ```
 
-## Build from Source
+After connecting, check `tools/list` and call `daymark_workspace_info` with `{}`. Confirm the home and access mode. For live desktop control, run these commands against the same workspace as the window.
 
-```bash
-bash scripts/install-toolchain.sh   # pins Blood 0.0.25 + upstream pkg/* (+ wgpu-native on Linux)
-bash scripts/test.sh                # <= 800-line file budget, unit tests, lint
-bash scripts/build.sh               # builds signed out/Daymark.app (macOS)
-bash scripts/verify-ui.sh           # headless Metal renders, MCP smoke, seal check, --bench 7
-bash scripts/release.sh             # packages out/release/Daymark-0.1.0-arm64.{zip,dmg}
-bash scripts/docker-build-linux.sh all  # builds and verifies Linux arm64 + amd64 via Docker
+```sh
+daymark ctl state
+daymark ctl send open_find '{"text":"river"}'
+daymark ctl screenshot review.png
 ```
 
-## Measured Benchmarks &amp; Footprint (macOS `arm64`, `87fd3b5`)
+Use a new screenshot filename each time.
+</details>
 
-| Metric | Result |
-|---|---:|
-| Unit tests &amp; lint | 94 passed, 0 failed, 0 lint findings |
-| Packaged `Daymark.app` | 8.8 MB (7.8 MB executable) |
-| Peak RSS (headless render) | 84.5 MB |
-| `editor_1k_edit` | 1.67 µs median (3 warm allocs) |
-| `markdown_timeline_1k` | 61.4 µs median (137 warm allocs) |
-| `batch_fts_500` (WAL + FTS5) | 15.5 ms median |
-| `store_fts_500` | 76.7 ms median |
-| `mcp_tool_roundtrip` | 1.34 ms median |
-| `ui_scene_redraw` (Edit + Live Preview) | 367 µs median (**0 warm allocs**) |
-| `reader_scene_redraw` (Read mode) | 1.87 ms median (**0 warm allocs**) |
+## Development
+
+<details>
+<summary>Architecture and offline seal</summary>
+
+Daymark uses Blood 0.0.26 with no custom C or Objective-C shims. SQLite stores revisions and notes with a write-ahead log (WAL) and FTS5 search. Local Markdown images use `pkg/image`.
+
+Core `daymark` declares no `.Net` capability. [The seal check](scripts/check-seal.sh) inspects manifests and checks the built executable for network imports. The MCP server uses stdio. The optional sync command has its own network boundary. See [security and privacy](https://mr-karan.github.io/daymark/docs/security.html).
+</details>
+
+<details>
+<summary>Build, test and package</summary>
+
+```sh
+bash scripts/install-toolchain.sh
+bash scripts/bootstrap.sh
+bash scripts/test.sh
+```
+
+On macOS with Apple Silicon, build the app, exercise the UI and package the release.
+
+```sh
+bash scripts/build.sh
+bash scripts/verify-ui.sh
+bash scripts/release.sh
+```
+
+For both Linux architectures, run `bash scripts/docker-build-linux.sh all` with Docker. The Linux checks use headless rendering. They do not exercise every Wayland or X11 desktop.
+</details>
+
+<details>
+<summary>Measured footprint and benchmarks</summary>
+
+Apple M2 Pro, macOS arm64, Blood 0.0.26, release build at `ada0d55`. The executable at this commit still reports `daymark 0.1.0`. Measurements describe this checkout.
+
+| Item | Bytes |
+| --- | ---: |
+| Packaged executable | 8,202,800 |
+| App bundle, sum of files | 9,601,975 |
+| Peak RSS, median of five fresh homes | 85,917,696 |
+
+For memory, run `/usr/bin/time -l out/daymark --home "$(mktemp -d)" --headless-render sample.png --frames 3`. Peak RSS ranged from 85,622,784 to 86,310,912 bytes.
+
+`.build/daymark --bench 5` reported zero errors. Warm scene steps use headless outline text and exclude display presentation.
+
+| Benchmark | Median | Range | Warm allocations |
+| --- | ---: | ---: | ---: |
+| `ui_scene_redraw` | 375.54 µs | 356.54 to 467.17 µs | 0 |
+| `linked_500_redraw` | 793.08 µs | 764.00 to 876.46 µs | 0 |
+| `reader_scene_redraw` | 1.810 ms | 1.766 to 1.988 ms | 0 |
+| `cards_scene_redraw` | 146.25 µs | 137.54 to 147.75 µs | 0 |
+| `mcp_tool_roundtrip` | 2.138 ms | 2.009 to 2.378 ms | 17,766 |
+</details>
+
+<details>
+<summary>Refresh the website</summary>
+
+The [site](site/index.html) serves directly as static files. On macOS with Xcode command line tools, refresh the captures after building the desired revision.
+
+```sh
+bash scripts/build.sh && bash scripts/capture-site-shots.sh
+python3 scripts/check-site.py --update
+python3 scripts/check-site.py
+```
+
+Set `DAYMARK_BIN` to select another build. The script otherwise uses `out/daymark`, then `.build/daymark`, or builds if neither exists. It uses a temporary workspace. Run the index update after changing docs headings or text.
+</details>
+
+[Roadmap](ROADMAP.md) · [Troubleshooting](https://mr-karan.github.io/daymark/docs/troubleshooting.html)

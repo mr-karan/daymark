@@ -1,0 +1,116 @@
+<!doctype html>
+<html lang="en" data-theme="dark">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Self-hosted sync · Daymark Docs</title>
+  <meta name="description" content="Run one server per workspace and sync Markdown changes between devices with the separate daymark-sync command.">
+  <script src="../theme-init.js"></script>
+  <link rel="icon" href="../assets/brand/favicon.png">
+  <link rel="stylesheet" href="../styles.css">
+  <link rel="stylesheet" href="./docs.css">
+  <script defer src="../app.js"></script>
+  <script defer src="./docs.js"></script>
+</head>
+<body>
+<a href="#content" class="skip">Skip to content</a>
+<header><div class="bar">
+  <a class="brand" href="../index.html"><img src="../assets/brand/daymark-mark-64.png" srcset="../assets/brand/daymark-mark-128.png 2x" alt="" width="36" height="36">Daymark</a>
+  <a href="./index.html" class="home">Docs</a>
+  <button id="search-open" hidden>Search <kbd>Ctrl K</kbd></button>
+  <button id="theme" hidden>Light</button>
+  <button id="menu" aria-controls="sidebar" aria-expanded="false" hidden>Menu</button>
+</div></header>
+<div class="shell">
+<nav id="sidebar" aria-label="Docs">
+<strong>Start here</strong>
+<a href="index.html">Documentation</a>
+<a href="install.html">Install Daymark</a>
+<a href="getting-started.html">Your first day</a>
+<a href="how-daymark-works.html">How Daymark works</a>
+<strong>Plan &amp; write</strong>
+<a href="daily-notes.html">Daily notes &amp; timeline</a>
+<a href="editor-modes.html">Editor modes</a>
+<a href="omnisearch.html">Omnisearch &amp; Find</a>
+<a href="cards.html">Cards &amp; slash menu</a>
+<a href="tasks-projects.html">Tasks, projects &amp; recurrence</a>
+<a href="themes.html">Themes &amp; templates</a>
+<strong>Connect &amp; share</strong>
+<a href="mcp-agents.html">Agents &amp; MCP</a>
+<a href="publishing.html">Static publishing</a>
+<a href="sync.html" aria-current="page">Self-hosted sync</a>
+<strong>Reference</strong>
+<a href="shortcuts.html">Keyboard shortcuts</a>
+<a href="cli.html">CLI reference</a>
+<strong>About &amp; help</strong>
+<a href="security.html">Security &amp; offline seal</a>
+<a href="troubleshooting.html">Troubleshooting &amp; FAQ</a>
+</nav>
+<main id="content">
+<p class="eyebrow">Daymark · v0.2</p>
+<h1>Self-hosted sync</h1>
+<p class="intro">Run one server per workspace and sync Markdown changes between devices with the separate daymark-sync command.</p>
+<h2 id="build">Build the separate command</h2>
+<p>Run these commands in the Daymark source checkout. The desktop app stays offline. Back up each <a href="how-daymark-works.html#backup">workspace</a> before the first sync.</p>
+<pre><code>bash scripts/install-toolchain.sh
+bash scripts/bootstrap.sh
+mkdir -p .build
+bash scripts/store.sh build daymark_sync_cmd.main --release -o .build/daymark-sync</code></pre>
+<p>Set <code>DAYMARK_SYNC_TOKEN</code> through your secret manager on the server and clients. Use a random printable ASCII string without spaces. Anyone with the token can read history and change or delete notes. Avoid passing tokens on the command line.</p>
+<h2 id="serve">Run a server</h2>
+<p>Choose one server per workspace. Both ends speak HTTP. Keep traffic on loopback, a private container network or an encrypted tunnel.</p>
+<h3 id="local">Loopback</h3>
+<pre><code>.build/daymark-sync serve --data "$HOME/daymark-server" --bind 127.0.0.1:8787</code></pre>
+<h3 id="docker">Docker Compose</h3>
+<p>The named volume holds <code>/data/sync.sqlite</code> and its WAL. Mount it on one server only. The health endpoint returns <code>{"status":"ok"}</code> without a token.</p>
+<pre><code>docker compose -f deploy/sync/docker-compose.yml up -d --build
+curl -fsS http://127.0.0.1:8787/health</code></pre>
+<h3 id="tailscale">Tailscale</h3>
+<p>Limit tailnet access to your devices. Bind the native server to its Tailscale IPv4 address or tunnel the Compose loopback port from a client. Keep this session running.</p>
+<pre><code>ssh -N -L 8787:127.0.0.1:8787 user@tailnet-host</code></pre>
+<h3 id="caddy">Caddy with HTTPS</h3>
+<p>Point your domain at the server. Set <code>SYNC_DOMAIN</code> and allow TCP ports 80 and 443. Start the HTTPS profile on the server.</p>
+<pre><code>docker compose -f deploy/sync/docker-compose.yml --profile https up -d --build</code></pre>
+<p>On the client, set the same domain. Run a local proxy to connect over HTTPS. Give Daymark the loopback HTTP URL.</p>
+<pre><code>caddy reverse-proxy --from http://127.0.0.1:8787 --to "https://$SYNC_DOMAIN" --change-host-header</code></pre>
+<h2 id="client">Sync changes</h2>
+<p>Close the editor to flush edits. Choose the folder containing <code>daymark.sqlite</code> or an empty folder on a new device. Keep the remote URL stable per device. Each client tracks the last position and base contents for that URL.</p>
+<pre><code>home="$HOME/my-daymark"
+remote=http://127.0.0.1:8787
+.build/daymark-sync status --home "$home" --remote "$remote"
+.build/daymark-sync sync --home "$home" --remote "$remote"</code></pre>
+<p><code>sync</code> runs <code>push</code> then <code>pull</code>. Only pull advances the cursor. Status can include your own pushes. The server transfers IDs, Markdown and deletions. Attachments, preferences, card settings and local revisions stay on each device.</p>
+<p>When both sides edit a note, check <code>conflicts/</code> for the local copy. The next push sends it. If one device deletes and another edits, the edited text survives. For rejected notes, inspect <code>rejected</code> and stderr. Other changes can still succeed.</p>
+<h2 id="restore">Back up and recover the server</h2>
+<ol><li>Pause sync. Close Daymark and back up every client home, including its SQLite sidecar files. Stop the server and preserve the entire server volume. Keep a consistent SQLite backup of the server database.</li>
+<li>Restore a standalone backup of the same workspace into a clean server directory. Set aside stale <code>sync.sqlite-wal</code> and <code>sync.sqlite-shm</code> files from the old database. Never discard a live WAL or combine sidecars from different snapshots.</li>
+<li>Restart the server. A restored server can be behind client cursors. With backups in place, clear the two sync tables on each affected client. The following command discards its cursor and last synced copies.</li></ol>
+<pre><code>sqlite3 "$home/daymark.sqlite" 'DROP TABLE sync_state; DROP TABLE sync_base;'
+.build/daymark-sync sync --home "$home" --remote "$remote"</code></pre>
+<p>Review restored notes and conflict copies before resuming normal sync. Notes deleted after the backup can reappear. Never reuse the URL for a different workspace.</p>
+<h2 id="api">HTTP API</h2>
+<p>Send <code>Authorization: Bearer &lt;token&gt;</code> on both endpoints. JSON uses UTF-8. Request bodies are limited to 1 MiB including JSON encoding.</p>
+<ul><li><code>GET /v1/changes?since=0&amp;limit=50</code> returns changes ordered by <code>sync_seq</code>. Pass <code>next_since</code> until the array is empty. The limit is 1 to 100.</li>
+<li><code>POST /v1/push</code> accepts up to 100 distinct IDs. Use <code>base_rev</code> zero for new notes and Unix milliseconds for <code>updated_at</code>. To delete, send an empty body and <code>deleted: true</code>.</li></ul>
+<pre><code>[{"id":"notes/plan","base_rev":0,"deleted":false,"body":"Plan","updated_at":1798761600000}]</code></pre>
+<p>The response contains <code>accepted</code> and <code>conflicts</code> with the current revision and sequence. A stale base returns the latest server record without changing the note. See the <a href="https://github.com/mr-karan/daymark/tree/main/deploy/sync">deployment files</a>.</p>
+<nav class="pager" aria-label="Adjacent pages">
+<a rel="prev" href="publishing.html">← Static publishing</a>
+<a rel="next" href="shortcuts.html">Keyboard shortcuts →</a>
+</nav>
+</main>
+<nav class="toc" aria-label="On this page">
+<strong>On this page</strong>
+<a href="#build">Build the separate command</a>
+<a href="#serve">Run a server</a>
+<a href="#client">Sync changes</a>
+<a href="#restore">Back up and recover the server</a>
+<a href="#api">HTTP API</a>
+</nav>
+</div>
+<dialog aria-label="Search documentation">
+  <div class="query"><input id="query" type="search" placeholder="Search the docs" aria-label="Search the docs" autofocus><button id="close">Close</button></div>
+  <div id="results" aria-live="polite"></div>
+</dialog>
+</body>
+</html>

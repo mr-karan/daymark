@@ -1,0 +1,97 @@
+<!doctype html>
+<html lang="en" data-theme="dark">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>How Daymark works · Daymark Docs</title>
+  <meta name="description" content="A workspace is a local folder. One database holds your notes, tasks, revisions and search index.">
+  <script src="../theme-init.js"></script>
+  <link rel="icon" href="../assets/brand/favicon.png">
+  <link rel="stylesheet" href="../styles.css">
+  <link rel="stylesheet" href="./docs.css">
+  <script defer src="../app.js"></script>
+  <script defer src="./docs.js"></script>
+</head>
+<body>
+<a href="#content" class="skip">Skip to content</a>
+<header><div class="bar">
+  <a class="brand" href="../index.html"><img src="../assets/brand/daymark-mark-64.png" srcset="../assets/brand/daymark-mark-128.png 2x" alt="" width="36" height="36">Daymark</a>
+  <a href="./index.html" class="home">Docs</a>
+  <button id="search-open" hidden>Search <kbd>Ctrl K</kbd></button>
+  <button id="theme" hidden>Light</button>
+  <button id="menu" aria-controls="sidebar" aria-expanded="false" hidden>Menu</button>
+</div></header>
+<div class="shell">
+<nav id="sidebar" aria-label="Docs">
+<strong>Start here</strong>
+<a href="index.html">Documentation</a>
+<a href="install.html">Install Daymark</a>
+<a href="getting-started.html">Your first day</a>
+<a href="how-daymark-works.html" aria-current="page">How Daymark works</a>
+<strong>Plan &amp; write</strong>
+<a href="daily-notes.html">Daily notes &amp; timeline</a>
+<a href="editor-modes.html">Editor modes</a>
+<a href="omnisearch.html">Omnisearch &amp; Find</a>
+<a href="cards.html">Cards &amp; slash menu</a>
+<a href="tasks-projects.html">Tasks, projects &amp; recurrence</a>
+<a href="themes.html">Themes &amp; templates</a>
+<strong>Connect &amp; share</strong>
+<a href="mcp-agents.html">Agents &amp; MCP</a>
+<a href="publishing.html">Static publishing</a>
+<a href="sync.html">Self-hosted sync</a>
+<strong>Reference</strong>
+<a href="shortcuts.html">Keyboard shortcuts</a>
+<a href="cli.html">CLI reference</a>
+<strong>About &amp; help</strong>
+<a href="security.html">Security &amp; offline seal</a>
+<a href="troubleshooting.html">Troubleshooting &amp; FAQ</a>
+</nav>
+<main id="content">
+<p class="eyebrow">Daymark · v0.2</p>
+<h1>How Daymark works</h1>
+<p class="intro">A workspace is a local folder. One database holds your notes, tasks, revisions and search index.</p>
+<h2 id="home">Locate your workspace</h2>
+<p>The desktop, CLI and agent share a workspace when they use the same home. The default depends on the operating system.</p>
+<div class="table"><table><thead><tr><th>System</th><th>Workspace folder</th></tr></thead>
+<tbody><tr><td>macOS</td><td><code>~/Library/Application Support/Daymark</code></td></tr>
+<tr><td>Linux</td><td><code>$XDG_DATA_HOME/daymark</code> or <code>~/.local/share/daymark</code></td></tr></tbody></table></div>
+<p>Point <code>--home</code> at a folder, not the database file. Opening a fresh home in the desktop creates sample notes. Run <code>daymark stats --json</code> to inspect the current workspace.</p>
+<h2 id="ids">Note IDs and files</h2>
+<p>The note ID <code>projects/River Guide</code> becomes <code>projects/River Guide.md</code> on export. Daily notes use <code>daily/YYYY-MM-DD</code>. A note’s Markdown holds its tasks, times, tags and links. Card colors and pins live separately in the database.</p>
+<h2 id="backup">Back up and restore</h2>
+<p>Save open edits. Use <strong>Back up workspace</strong> in the sidebar or choose a new filename for a standalone SQLite copy.</p>
+<pre><code>daymark --backup "$HOME/daymark-backup.sqlite"</code></pre>
+<p>Keep the workspace’s <code>assets/</code>, <code>themes/</code> and <code>templates/</code> folders with the backup. SQLite can hold recent writes in the WAL, so copying a live <code>daymark.sqlite</code> alone can miss changes.</p>
+<p>Test a restore in a fresh folder. Copy any saved folders alongside the database before opening it.</p>
+<pre><code>restored="$(mktemp -d)"
+cp "$HOME/daymark-backup.sqlite" "$restored/daymark.sqlite"
+daymark --home "$restored" doctor
+daymark --home "$restored"</code></pre>
+<p>For a synced workspace, follow the <a href="sync.html#restore">server recovery steps</a> before reconnecting.</p>
+<h2 id="markdown">Export and import Markdown</h2>
+<p>Choose <strong>Export Markdown</strong> or export to a fresh directory. Import into a separate home first. Paths determine IDs, so importing over existing IDs can change notes.</p>
+<pre><code>folder="$(mktemp -d)"
+daymark --export-md "$folder"
+trial="$(mktemp -d)"
+daymark --home "$trial" --import-md "$folder"
+daymark --home "$trial" stats</code></pre>
+<p>Import walks nested folders and skips hidden files and symlinks. Markdown preserves text. Keep the database backup for revisions and card settings, and copy local images separately.</p>
+<nav class="pager" aria-label="Adjacent pages">
+<a rel="prev" href="getting-started.html">← Your first day</a>
+<a rel="next" href="daily-notes.html">Daily notes &amp; timeline →</a>
+</nav>
+</main>
+<nav class="toc" aria-label="On this page">
+<strong>On this page</strong>
+<a href="#home">Locate your workspace</a>
+<a href="#ids">Note IDs and files</a>
+<a href="#backup">Back up and restore</a>
+<a href="#markdown">Export and import Markdown</a>
+</nav>
+</div>
+<dialog aria-label="Search documentation">
+  <div class="query"><input id="query" type="search" placeholder="Search the docs" aria-label="Search the docs" autofocus><button id="close">Close</button></div>
+  <div id="results" aria-live="polite"></div>
+</dialog>
+</body>
+</html>
