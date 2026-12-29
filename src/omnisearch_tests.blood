@@ -1,0 +1,135 @@
+namespace daymark
+
+test "omnisearch ranks weighted fields and returns their matching excerpts" {
+    let docs: Vec<SearchDoc> = [
+        SearchDoc { id: "notes/a", title: "Plan", body: "delta", kind: "note" },
+        SearchDoc { id: "notes/b", title: "Plan", body: "#delta", kind: "note" },
+        SearchDoc { id: "notes/c", title: "Plan", body: "###### delta", kind: "note" },
+        SearchDoc { id: "notes/delta", title: "Plan", body: "Other", kind: "note" },
+        SearchDoc { id: "notes/e", title: "Delta", body: "Other", kind: "note" },
+        SearchDoc { id: "notes/f", title: "Plan", body: "# Delta", kind: "note" }
+    ]
+    let m = fuzzy.Matcher.new(.Smart)
+    let hits = omnisearch(mut m, docs.view_of(), "delta", 8)
+    assert hits.len() == 6
+    assert hits[0].index == 4 && hits[1].index == 5
+    assert hits[0].section == "title" && hits[1].snippet == "# Delta"
+    assert hits[2].section == "id" && hits[2].snippet == "notes/delta"
+    assert hits[3].section == "heading" && hits[4].section == "tag" && hits[5].section == "body"
+    assert hits[2].score > hits[3].score && hits[4].score > hits[5].score
+    assert omnisearch(mut m, docs.view_of(), "#delta", 8).len() == 1
+}
+
+test "omnisearch boosts repeated terms and discounts long documents" {
+    let m = fuzzy.Matcher.new(.Smart)
+    let lines: Vec<str> = ["tide bridge", "tide tide", "tide bridge near the ferry on the way to town"]
+    let hits = search_in_file(mut m, lines.view_of(), "tide", 3)
+    assert hits.len() == 3 && hits[0].index == 1 && hits[2].index == 2
+    assert hits[0].score > hits[1].score && hits[1].score > hits[2].score
+    assert hits[0].ranges.len() == 2 && hits[0].ranges[1].start == 5
+}
+
+test "quoted phrases keep internal spaces and filters literal and exclusions never fuzz" {
+    let m = fuzzy.Matcher.new(.Smart)
+    let lines: Vec<str> = ["blue #bay", "blue deep #bay", "blue #bay draft", "blue #bay drift"]
+    let hits = search_in_file(mut m, lines.view_of(), "\"blue #bay\" -draft", 8)
+    assert hits.len() == 2 && hits[0].index == 0 && hits[1].index == 3
+    assert hits[0].ranges.len() == 1 && hits[0].ranges[0].end == 9
+    assert search_in_file(mut m, lines.view_of(), "\"bue #bay\"", 8).is_empty()
+    assert search_in_file(mut m, lines.view_of(), "-\"blue #bay\"", 8).len() == 1
+}
+
+test "folding maps back to original UTF-8 ranges even after clipping a long line" {
+    let m = fuzzy.Matcher.new(.Smart)
+    let lines: Vec<str> = ["🌊 São Tomé 🌊 São Tomé 🌊 São Tomé 🌊 café au lait #été", "Café"]
+    let hits = search_in_file(mut m, lines.view_of(), "cafe", 8)
+    assert hits.len() == 2
+    let h = hits[1]
+    let r = h.ranges[0]
+    assert h.offset > 0 && h.snippet[r.start..r.end] == "café"
+    assert lines[h.index][h.offset + r.start..h.offset + r.end] == "café"
+    assert hits[0].ranges[0].end == lines[1].len()
+    assert search_in_file(mut m, lines.view_of(), "#ete", 1)[0].section == "tag"
+}
+
+test "camel and snake word boundaries match across styles and typos rank below exact text" {
+    let m = fuzzy.Matcher.new(.Smart)
+    let lines: Vec<str> = ["riverGuide", "river_guide", "river guide"]
+    assert search_in_file(mut m, lines.view_of(), "riverGuide", 5).len() == 3
+    assert search_in_file(mut m, lines.view_of(), "river_guide", 5).len() == 3
+    let typo_lines: Vec<str> = ["guide", "gudie"]
+    let hits = search_in_file(mut m, typo_lines.view_of(), "gudie", 4)
+    assert hits.len() == 2 && hits[0].index == 1 && hits[1].index == 0
+    assert hits[1].ranges[0].end == 5
+    assert search_in_file(mut m, lines.view_of(), "rvg", 5).len() == 3
+}
+
+test "in-file search uses unsaved editor lines and jumps without opening a note" {
+    let st = AppState.new(DayDate { year: 2026, month: 12, day: 29 }, "first\n🌊 ")
+    let _ = reduce(mut st, .Cursor(Pos { line: 1, col: 5 }, false))
+    let _ = reduce(mut st, .Input("café"))
+    let _ = reduce(mut st, .Palette)
+    let _ = reduce(mut st, .Query("cafe"))
+    let _ = reduce(mut st, .ToggleSearchScope)
+    assert st.palette_scope == .InFile && st.palette_results.len() == 1
+    assert reduce(mut st, .Edit(.Enter, false)) is .None
+    assert st.editor.cursor.line == 1 && st.editor.cursor.col == 5 && st.overlay == .Closed
+    let _ = reduce(mut st, .Palette)
+    assert st.palette_scope == .Vault
+}
+
+test "palette keys navigate, preserve ordinary letters and insert an undoable note ID" {
+    let st = AppState.new(DayDate { year: 2026, month: 12, day: 29 }, "ab")
+    st.search_docs = [
+        SearchDoc { id: "notes/one", title: "jk", body: "", kind: "note" },
+        SearchDoc { id: "notes/two", title: "jk", body: "", kind: "note" }
+    ]
+    st.editor.set_cursor(Pos { line: 0, col: 1 }, false)
+    let _ = reduce(mut st, .Palette)
+    let w = ui.Scene.open<Msg>(640, 1280.0, 820.0)
+    let sh = ui.Window.headless(.Dark)
+    let text = ui.OutlineText { advance: 8.5 }
+    let _ = w.step_with(st, mut sh, text, draw_app)
+    focus_input(mut w, mut st)
+    w.input_with(mut st, .Commit { text: "jk" }, draw_app, on_msg)
+    assert st.palette_query == "jk"
+    let _ = w.step_with(st, mut sh, text, draw_app)
+    w.input_with(mut st, .Key { key: .Char { ch: 106 }, mods: ui.Mods { ctrl: true } }, draw_app, on_msg)
+    assert st.palette_selected == 1
+    w.input_with(mut st, .Key { key: .Char { ch: 107 }, mods: ui.Mods { ctrl: true } }, draw_app, on_msg)
+    assert st.palette_selected == 0 && st.palette_query == "jk"
+    w.input_with(mut st, .Key { key: .Tab }, draw_app, on_msg)
+    assert st.palette_scope == .InFile && st.palette_query == "jk"
+    let _ = w.step_with(st, mut sh, text, draw_app)
+    w.input_with(mut st, .Key { key: .Tab }, draw_app, on_msg)
+    assert st.palette_scope == .Vault
+    let _ = w.step_with(st, mut sh, text, draw_app)
+    w.input_with(mut st, .Key { key: .Down }, draw_app, on_msg)
+    w.input_with(mut st, .Key { key: .Enter, mods: ui.Mods { shift: true } }, draw_app, on_msg)
+    assert st.editor.lines[0] == "a[[notes/two]]b" && st.dirty_since_save && st.overlay == .Closed
+    let _ = reduce(mut st, .Edit(.Char { ch: 122 }, false))
+    assert st.editor.lines[0] == "ab"
+    let _ = reduce(mut st, .SetEditorMode(.Read))
+    let _ = reduce(mut st, .Palette)
+    let _ = reduce(mut st, .InsertLink)
+    assert st.editor.lines[0] == "ab" && st.overlay == .Search
+}
+
+test "matching ranges follow word boundaries and disjoint fuzzy letters" {
+    let m = fuzzy.Matcher.new(.Smart)
+    let lines: Vec<str> = ["drive river", "River Guide", "guide #café #bay", "#bay"]
+    let exact = search_in_file(mut m, lines.view_of(), "rive", 4)
+    assert exact[0].index == 0 && exact[0].ranges.len() == 1 && exact[0].ranges[0].start == 6
+    let fuzzy_hits = search_in_file(mut m, lines.view_of(), "rvg", 4)
+    assert fuzzy_hits[0].index == 1 && fuzzy_hits[0].ranges.len() == 3
+    assert fuzzy_hits[0].ranges[1].start == 2 && fuzzy_hits[0].ranges[2].start == 6
+    let tags = search_in_file(mut m, lines.view_of(), "#cafe #bay", 4)
+    assert tags.len() == 1 && tags[0].index == 2 && tags[0].ranges.len() == 2
+}
+
+test "a hash in a filename is searchable as text but is not a note tag" {
+    let m = fuzzy.Matcher.new(.Smart)
+    let docs: Vec<SearchDoc> = [SearchDoc { id: "notes/Trip #summer", title: "Trip", kind: "note", body: "" }]
+    assert omnisearch(mut m, docs.view_of(), "#summer", 1).is_empty()
+    assert omnisearch(mut m, docs.view_of(), "summer", 1)[0].section == "id"
+}

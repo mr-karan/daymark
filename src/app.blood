@@ -350,7 +350,7 @@ priv fn studio(mut db: WorkspaceStore, opts: Options, today: DayDate, zone: time
         st.find_query = opts.find_init.clone()
         refresh_find(mut st)
     }
-    if st.overlay == .Search { filter_notes(mut st, "") }
+    if st.overlay == .Search { filter_notes(mut st, opts.palette_init) }
     if st.overlay == .Revisions { let _ = handle_effect(mut db, mut st, .LoadRevisions, opts.home, std.time.wall_ns() / 1000000)? }
     let mode: ui.SurfaceMode = if opts.headless { .Headless {} } else { .Standard {} }
     let sh = ui.Window.open(1280.0, 820.0, "Daymark Studio", window_theme(st.themes[st.theme_idx].dark), mode)

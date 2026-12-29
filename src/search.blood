@@ -26,15 +26,26 @@ pub struct ParsedSearch {
 }
 
 pub fn parse_search_query(raw: str) -> ParsedSearch {
+    let terms = Vec.new<SearchTerm>()
+    parse_terms_and_filters(raw, mut terms)
+}
+
+priv fn parse_terms_and_filters(raw: str, mut terms: Vec<SearchTerm>) -> ParsedSearch {
     let query = ParsedSearch {
         text: "", tag: .None, mention: .None, kind_filter: .None, only_open: false, only_done: false
     }
     let pos = 0u64
     while fuzzy.next_query_token(raw, pos) is .Some(token) {
         pos = token.end
-        let word = raw[token.start..token.end]
+        let quote = if raw.byte(token.start) == '-' { token.start + 1 } else { token.start }
+        if quote < raw.len() && raw.byte(quote) == '"' {
+            pos = std.bytes.find_byte(raw, quote + 1, raw.len(), '"')
+            if pos < raw.len() { pos += 1 }
+        }
+        let word = raw[token.start..pos]
         if word.len() > 1 && word.starts_with("#") {
             query.tag = .Some(word[1..word.len()].clone())
+            add_term(mut terms, word, false, false)
         } else if word.len() > 1 && word.starts_with("@") {
             query.mention = .Some(word[1..word.len()].clone())
         } else if word == "is:open" {
@@ -46,6 +57,16 @@ pub fn parse_search_query(raw: str) -> ParsedSearch {
         } else {
             if !query.text.is_empty() { query.text.push(" ") }
             query.text.push(word)
+            let exclude = word.starts_with("-") && word.len() > 1
+            let start = if exclude { 1u64 } else { 0u64 }
+            if word.byte(start) == '"' {
+                let end = if word.len() > start + 1 && word.ends_with("\"") { word.len() - 1 } else { word.len() }
+                add_term(mut terms, word[start + 1..end], exclude, true)
+            } else if exclude {
+                add_term(mut terms, word[start..word.len()], true, false)
+            } else {
+                add_words(mut terms, word)
+            }
         }
     }
     query
@@ -67,9 +88,9 @@ priv fn has_search_marker(text: str, marker: u8, name: str) -> bool {
     false
 }
 
-priv fn search_accepts(doc: SearchDoc, query: ParsedSearch) -> bool {
+priv fn search_accepts(doc: SearchDoc, query: ParsedSearch, check_tag: bool = true) -> bool {
     if query.kind_filter is .Some(kind) && doc.kind != kind { return false }
-    if query.tag is .Some(tag) && !has_search_marker(doc.body, '#', tag) && !has_search_marker(doc.title, '#', tag) {
+    if check_tag && query.tag is .Some(tag) && !has_search_marker(doc.body, '#', tag) && !has_search_marker(doc.title, '#', tag) {
         return false
     }
     if query.mention is .Some(who) && !has_search_marker(doc.body, '@', who) && !has_search_marker(doc.title, '@', who) {
@@ -80,20 +101,6 @@ priv fn search_accepts(doc: SearchDoc, query: ParsedSearch) -> bool {
         if (query.only_open && pending == 0) || (query.only_done && done == 0) { return false }
     }
     true
-}
-
-priv fn search_score(mut matcher: fuzzy.Matcher, doc: SearchDoc, terms: [str]) -> Option<i64> {
-    let score = 0i64
-    for term in terms {
-        if matcher.score_only(term, doc.title) is .Some(title_score) {
-            score += title_score + 32
-        } else if matcher.score_only(term, doc.body) is .Some(body_score) {
-            score += body_score
-        } else {
-            return .None
-        }
-    }
-    .Some(score)
 }
 
 priv fn keep_search_hit(mut best: Vec<fuzzy.Ranked>, hit: fuzzy.Ranked, limit: u64) {
@@ -112,23 +119,12 @@ priv fn keep_search_hit(mut best: Vec<fuzzy.Ranked>, hit: fuzzy.Ranked, limit: u
 }
 
 pub fn search_docs(mut matcher: fuzzy.Matcher, docs: [SearchDoc], raw_query: str, limit: u64) -> Vec<SearchResult> {
-    if limit == 0 || docs.len() == 0 { return [] }
-    let query = parse_search_query(raw_query)
-    let terms: Vec<str> = if query.text.is_empty() { [] } else { query.text.split(" ") }
-    let best = Vec.with_capacity<fuzzy.Ranked>(std.num.min(limit, docs.len()))
-    for i in 0..docs.len() {
-        if !search_accepts(docs[i], query) { continue }
-        if search_score(mut matcher, docs[i], terms.view_of()) is .Some(score) {
-            keep_search_hit(mut best, fuzzy.Ranked { index: i, score }, limit)
-            if terms.is_empty() && best.len() == limit { break }
-        }
-    }
-    let results = Vec.with_capacity<SearchResult>(best.len())
-    for hit in best {
+    let results = Vec.new<SearchResult>()
+    for hit in move omnisearch(mut matcher, docs, raw_query, limit) {
         let doc = docs[hit.index]
         results.push(SearchResult {
-            id: doc.id.clone(), kind: doc.kind.clone(), title: doc.title.clone(),
-            score: hit.score, preview: store_preview(doc.body, query.text)
+            id: hit.id, kind: hit.kind, title: hit.title, score: hit.score,
+            preview: if hit.section == "title" || hit.section == "id" { store_preview(doc.body, "") } else { hit.snippet }
         })
     }
     results
