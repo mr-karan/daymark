@@ -19,6 +19,7 @@ priv enum Command {
     Export(str)
     Import(str)
     Backup(str)
+    Publish(PublishOptions)
 }
 
 priv struct Options {
@@ -57,6 +58,12 @@ priv fn parse_options(args: [str]) -> Option<Options> {
             continue
         }
         if opts.command is .Ctl { opts.control.push(flag.clone()); continue }
+        if flag == "publish" {
+            if !(opts.command is .Studio) { return .None }
+            let .Some(site) = parse_publish(args[i..args.len]) else { return .None }
+            opts.command = .Publish(site)
+            break
+        }
         if flag == "ctl" { opts.command = .Ctl; continue }
         if flag == "mcp" { opts.command = .Mcp; continue }
         if flag == "setup" && opts.command is .Mcp { opts.command = .Setup; continue }
@@ -122,7 +129,7 @@ priv fn local_ms(zone: time.TimeZone, now: i64) -> i64 {
     now + zone.offset_at(now / 1000).offset_secs.to_i64() * 1000
 }
 
-priv fn workspace(opts: Options) -> u8 needs { std.sys.Clock, std.sys.Fs, std.sys.Stdio, ui.WindowHost } fails { bsqlite.Error } {
+priv fn workspace(opts: Options) -> u8 needs { std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Stdio, ui.WindowHost } fails { bsqlite.Error } {
     let home = opts.home
     if opts.read_only {
         let exists = std.sys.Fs.exists("$home/daymark.sqlite") catch { _ => fail bsqlite.Error.Io }
@@ -145,6 +152,15 @@ priv fn workspace(opts: Options) -> u8 needs { std.sys.Clock, std.sys.Fs, std.sy
         db.seed_demo_workspace(format_iso(today), format_iso(add_days(today, -1)), format_iso(add_days(today, 1)), now)?
     }
     match opts.command {
+        .Publish(site) => {
+            let count = publish_site(mut db, home, site, std.sys.Env.var("HOME") ?? "") catch {
+                e => {
+                    if e is .Usage { std.sys.Stdio.eprintln("Choose an empty directory or a previous Daymark site. Check for unsafe paths or file conflicts.") }
+                    fail e
+                }
+            }
+            print_line("Published $count notes to ${site.out_dir}")
+        }
         .Export(path) => {
             let count = db.export_markdown_dir(path)?
             print_line("Exported $count notes to $path")
@@ -177,6 +193,7 @@ pub fn run_main() -> u8 needs { std.sys.Stdio, std.sys.Env, std.sys.Clock, std.s
     let args = std.os.args()
     let .Some(opts) = parse_options(args.view_of()) else {
         std.sys.Stdio.eprintln("Usage: daymark [--version | --bench [runs]] [--home dir] [--theme slug] [--read] [--view editor|tasks|review|people|board] [--palette | --revisions | --themes | --capture] [mcp [setup] [--read-only] | ctl state|open|view|theme|capture|screenshot|send ...] [--headless-render png] [--frames n] [--export-md dir | --import-md dir | --backup file]")
+        std.sys.Stdio.eprintln("       daymark [--home dir] publish <out_dir> [--title text] [--base-url url] [--deploy github-pages|cloudflare|netlify|caddy|docker] [--include-daily] [--clean]")
         return 2u8
     }
     if opts.command is .Version { print_line(version_line()); return 0u8 }

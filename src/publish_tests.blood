@@ -1,0 +1,148 @@
+namespace daymark
+
+test "publish accepts deployment targets and rejects unsafe or incomplete arguments" {
+    for target in ["github-pages", "cloudflare", "netlify", "caddy", "docker"] {
+        let opts = parse_options(["--home", "work", "publish", "site", "--deploy", target.clone(),
+            "--base-url", "https://example.org/notes/", "--title", "Field Notes", "--include-daily", "--clean"])
+        assert opts is .Some(o) && o.command is .Publish(p) && p.include_daily && p.clean &&
+            p.title == "Field Notes" && p.base_url == "https://example.org/notes" && p.out_dir == "site"
+    }
+    assert parse_options(["publish"]).is_none()
+    assert parse_options(["publish", "--clean"]).is_none()
+    assert parse_options(["publish", "out", "--title"]).is_none()
+    assert parse_options(["publish", "out", "--deploy", "bad"]).is_none()
+    assert parse_options(["publish", "out", "--base-url", "javascript:alert(1)"]).is_none()
+    assert parse_options(["publish", "out", "--base-url", "https://"]).is_none()
+    assert parse_options(["publish", "out", "--unknown"]).is_none()
+}
+
+test "publish renders escaped Markdown, links, headings, tag pages and offline search" {
+    provide { std.sys.SystemFs, std.sys.SystemEnv } {
+        let tmp = std.r#test.TempDir.with_prefix("daymark-publish")?
+        defer std.r#test.TempDir.close_quiet(move tmp)
+        let home = tmp.path()
+        let db = WorkspaceStore.open_memory()?
+        defer WorkspaceStore.close(move db)
+        let body = r##"# A & B
+## Same
+## Same
+### Three
+#### Four
+##### Five
+###### Six
+[[Beta#New Heading|Read more]] [[Beta]] [[Beta#Missing]] [[Absent]] #work
+> **Bold** *em* ~~gone~~ ==key== `<a>`
+- [x] Done
+  1. Nested
+  2. Second
+- [ ] Next
+| A | B |
+| :- | -: |
+| <x> | **hi** |
+````blood
+```
+<script> [[Beta]] #private
+````
+~~~text
+# No heading
+#hidden
+~~~
+<script>alert(1)</script>
+[x](javascript:evil) [a](DATA:text/html) [b](java	script:evil) [c](//evil)
+[wiki](https://example.org/a_(b)) [web](https://example.org/?a=1&b=2) [mail](mailto:me@example.org) [local](page.html)
+"##
+        let _ = db.save_note("notes/Alpha", "note", "A & B", body, 1)?
+        let _ = db.save_note("Beta", "note", "Beta", "# Beta\n## New Heading\n", 2)?
+        let opts = PublishOptions { out_dir: "$home/site", title: "A <site>", base_url: "https://example.org/notes" }
+        assert publish_site(mut db, home, opts, home)? == 2
+        let html = std.sys.Fs.read_text("$home/site/notes/alpha.html")?
+        for expected in [
+            "A &lt;site&gt;", "<h1 id=\"a-b\">A &amp; B</h1>", "href=\"#same-2\"", "<h6 id=\"six\">",
+            "href=\"beta.html#new-heading\">Read more</a>", "class=\"broken\">Absent", "class=\"broken\">Beta#Missing",
+            "<blockquote>", "<strong>Bold</strong>", "<em>em</em>", "<del>gone</del>", "<mark>key</mark>",
+            "<code>&lt;a&gt;</code>", "disabled checked", "disabled> Next", "Done<ol><li>Nested",
+            "<table>", "<th class=\"left\">A", "<td class=\"right\"><strong>hi", "class=\"language-blood\"",
+            "&lt;script&gt;alert(1)&lt;/script&gt;", "href=\"https://example.org/?a=1&amp;b=2\"",
+            "href=\"mailto:me@example.org\"", "href=\"page.html\"", "href=\"../tags/work.html\""
+        ] { assert html.contains(expected) }
+        for bad in ["<script>alert", "javascript:", "DATA:", "href=\"java", "href=\"//evil"] {
+            assert !html.contains(bad)
+        }
+        let other = std.sys.Fs.read_text("$home/site/notes/beta.html")?
+        assert other.contains("Backlinks") && other.split("href=\"../notes/alpha.html\"").len() == 2
+        assert std.sys.Fs.read_text("$home/site/tags/work.html")?.contains("A &amp; B")
+        assert !std.sys.Fs.exists("$home/site/tags/private.html")?
+        assert !std.sys.Fs.exists("$home/site/tags/hidden.html")?
+        assert !html.contains("id=\"no-heading\"")
+        assert html.contains("href=\"https://example.org/a_(b)\"")
+        assert std.sys.Fs.read_text("$home/site/tags/index.html")?.contains("work.html")
+        assert std.sys.Fs.read_text("$home/site/feed.xml")?.contains("https://example.org/notes/notes/alpha.html")
+        assert std.sys.Fs.read_text("$home/site/search-index.json")?.contains("notes/alpha.html")
+        assert !std.sys.Fs.read_text("$home/site/search.js")?.contains("<script>")
+    }
+}
+
+test "publish excludes daily notes everywhere and prunes only owned output on refresh" {
+    provide { std.sys.SystemFs, std.sys.SystemEnv } {
+        let tmp = std.r#test.TempDir.with_prefix("daymark-refresh")?
+        defer std.r#test.TempDir.close_quiet(move tmp)
+        let home = tmp.path()
+        let db = WorkspaceStore.open_memory()?
+        defer WorkspaceStore.close(move db)
+        let _ = db.save_note("daily/2026-12-28", "daily", "Secret", "Diary #private [[Public]]", 1)?
+        let _ = db.save_note("notes/Public", "note", "Public", "[[Secret]]", 2)?
+        let opts = PublishOptions { out_dir: "$home/site", include_daily: true, deploy: .Docker }
+        assert publish_site(mut db, home, opts, home)? == 2
+        assert std.sys.Fs.exists("$home/site/notes/2026-12-28.html")?
+        std.sys.write_text("$home/site/notes/keep.html", "mine")?
+        opts.include_daily = false
+        opts.deploy = .GitHubPages
+        assert publish_site(mut db, home, opts, home)? == 1
+        assert !std.sys.Fs.exists("$home/site/notes/2026-12-28.html")?
+        assert !std.sys.Fs.exists("$home/site/tags/private.html")?
+        assert !std.sys.Fs.exists("$home/site/Dockerfile")?
+        assert std.sys.Fs.exists("$home/site/.github/workflows/deploy-notes.yml")?
+        for file in ["search-index.json", "search.js", "feed.xml", "index.html", "notes/public.html"] {
+            let text = std.sys.Fs.read_text("$home/site/$file")?
+            assert !text.contains("Diary") && !text.contains("2026-12-28")
+        }
+        opts.clean = true
+        assert publish_site(mut db, home, opts, home)? == 1
+        assert std.sys.Fs.read_text("$home/site/notes/keep.html")? == "mine"
+        assert (try publish_site(mut db, home, PublishOptions { out_dir: home.clone(), clean: true }, home)) is .Err(.Usage)
+        std.sys.Fs.make_dir_all("$home/unowned")?
+        std.sys.write_text("$home/unowned/index.html", "mine")?
+        opts.out_dir = "$home/unowned"
+        assert (try publish_site(mut db, home, opts, home)) is .Err(.Usage)
+        assert std.sys.Fs.read_text("$home/unowned/index.html")? == "mine"
+    }
+}
+
+test "publish confines image copies and rejects output symlinks or a forged traversal manifest" {
+    provide { std.sys.SystemFs, std.sys.SystemEnv } {
+        let tmp = std.r#test.TempDir.with_prefix("daymark-assets")?
+        defer std.r#test.TempDir.close_quiet(move tmp)
+        let dir = tmp.path()
+        let home = "$dir/home"
+        std.sys.Fs.make_dir_all("$home/assets")?
+        std.sys.write_text("$home/assets/map.png", "image data")?
+        std.sys.write_text("$dir/outside.png", "private")?
+        std.sys.Fs.symlink("$dir/outside.png", "$home/alias.png")?
+        let db = WorkspaceStore.open_memory()?
+        defer WorkspaceStore.close(move db)
+        let _ = db.save_note("Map", "note", "Map", "![Pic](map.png) ![[map.png|Map]]\n![](../outside.png)\n![](alias.png)\n![](daymark.sqlite)", 0)?
+        let opts = PublishOptions { out_dir: "$dir/site", clean: true }
+        assert publish_site(mut db, home, opts, dir)? == 1
+        assert std.sys.Fs.read_text("$dir/site/assets/image-0.png")? == "image data"
+        assert std.sys.Fs.list("$dir/site/assets")?.len() == 1
+        let html = std.sys.Fs.read_text("$dir/site/notes/map.html")?
+        assert html.split("<img ").len() == 3 && html.contains("alt=\"Map\"")
+        std.sys.Fs.rename("$dir/site/notes", "$dir/saved")?
+        std.sys.Fs.symlink("$dir/saved", "$dir/site/notes")?
+        assert (try publish_site(mut db, home, opts, dir)) is .Err(.Usage)
+        assert std.sys.Fs.read_text("$dir/saved/map.html")? == html
+        std.sys.write_text("$dir/site/.daymark-site", "Daymark site v1\n../outside.png\n")?
+        assert (try publish_site(mut db, home, opts, dir)) is .Err(.Usage)
+        assert std.sys.Fs.read_text("$dir/outside.png")? == "private"
+    }
+}
