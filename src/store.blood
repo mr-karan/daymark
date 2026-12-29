@@ -130,6 +130,7 @@ pub struct BatchNoteInput {
 
 priv linear struct NoteWriter {
     priv inserting: bool
+    priv allow_legacy_new: bool
     priv find: bsqlite.Statement
     priv upsert: bsqlite.Statement
     priv revise: bsqlite.Statement
@@ -146,7 +147,7 @@ priv fn end_statement(move st: bsqlite.Statement, mut db: bsqlite.Database) need
     }
 }
 
-priv fn NoteWriter.open(mut db: bsqlite.Database, inserting: bool = false) -> NoteWriter needs { std.sys.Fs } fails { bsqlite.Error } {
+priv fn NoteWriter.open(mut db: bsqlite.Database, inserting: bool = false, allow_legacy_new: bool = false) -> NoteWriter needs { std.sys.Fs } fails { bsqlite.Error } {
     let find = db.prepare("SELECT rev,body,id,kind,title FROM notes WHERE id_lower=?")?
     errdefer { let _ = try end_statement(move find, mut db) }
     let sql = "INSERT INTO notes(id,kind,title,body,updated_ms,rev,id_lower) VALUES(?,?,?,?,?,?,?)"
@@ -156,7 +157,7 @@ priv fn NoteWriter.open(mut db: bsqlite.Database, inserting: bool = false) -> No
     let upsert = db.prepare(sql)?
     errdefer { let _ = try end_statement(move upsert, mut db) }
     let revise = db.prepare("INSERT INTO note_revisions(note_id,rev,body,saved_ms) VALUES(?,?,?,?)")?
-    NoteWriter { inserting, find: move find, upsert: move upsert, revise: move revise }
+    NoteWriter { inserting, allow_legacy_new, find: move find, upsert: move upsert, revise: move revise }
 }
 
 priv fn NoteWriter.close(move w: NoteWriter, mut db: bsqlite.Database) needs { std.sys.Fs } fails { bsqlite.Error } {
@@ -204,7 +205,7 @@ priv fn NoteWriter.write(mut w: NoteWriter, mut db: bsqlite.Database, raw_id: st
         }
         w.find.reset(mut db)?
     }
-    if last == 0 { daymark_store.validate_new_note_id(id)? }
+    if last == 0 && !w.allow_legacy_new { daymark_store.validate_new_note_id(id)? }
     else { validate_note_id(id)? }
     if expected_rev is .Some(expected) && expected != last {
         fail RevisionConflict { expected, actual: last }
@@ -249,7 +250,7 @@ pub fn WorkspaceStore.save_note(mut s: WorkspaceStore, id: str, kind: str, title
     }
 }
 
-pub fn WorkspaceStore.save_notes_batch(mut s: WorkspaceStore, items: [BatchNoteInput], now_ms: i64, only_empty: bool = false) needs { std.sys.Fs } fails { bsqlite.Error, RevisionConflict } {
+priv fn save_notes_batch_inner(mut s: WorkspaceStore, items: [BatchNoteInput], now_ms: i64, only_empty: bool, allow_legacy_new: bool) needs { std.sys.Fs } fails { bsqlite.Error, RevisionConflict } {
     s.db.transaction_immediate(|mut tx: bsqlite.Database| {
         let empty = tx.query("SELECT id FROM notes LIMIT 1")?.is_empty()
         if only_empty && !empty { return }
@@ -261,12 +262,16 @@ pub fn WorkspaceStore.save_notes_batch(mut s: WorkspaceStore, items: [BatchNoteI
                 if !ids.insert(std.text.lower(item.id)) { inserting = false; break }
             }
         }
-        let w = NoteWriter.open(mut tx, inserting)?
+        let w = NoteWriter.open(mut tx, inserting, allow_legacy_new)?
         defer NoteWriter.close(move w, mut tx)?
         for item in items {
             let _ = w.write(mut tx, item.id, item.kind, item.title, item.body, item.updated_ms ?? now_ms, item.expected_rev)?
         }
     })?
+}
+
+pub fn WorkspaceStore.save_notes_batch(mut s: WorkspaceStore, items: [BatchNoteInput], now_ms: i64, only_empty: bool = false) needs { std.sys.Fs } fails { bsqlite.Error, RevisionConflict } {
+    save_notes_batch_inner(mut s, items, now_ms, only_empty, false)?
 }
 
 pub fn validate_note_id(id: str) fails { bsqlite.Error } {
@@ -502,10 +507,20 @@ priv fn copy_asset(src: str, dst: str, asset: str, refresh: bool) needs { std.sy
     publish_file(target, bytes.view_of())?
 }
 
+priv fn closing_ticks_after(line: str, from: u64, run: u64) -> Option<u64> {
+    let i = from
+    while i < line.len() {
+        if line.byte(i) != '`' { i += 1; continue }
+        let start = i
+        while i < line.len() && line.byte(i) == '`' { i += 1 }
+        if i - start == run { return .Some(i) }
+    }
+    .None
+}
+
 priv fn copy_images(mut copies: AssetCopies, body: str, refresh: bool = false) needs { std.sys.Fs } fails { bsqlite.Error } {
     if !body.contains("![") { return }
     let fence = ""
-    let ticks = 0u64
     for line in body.split("\n") {
         let trimmed = line.trim_view()
         let width = fence_width(trimmed)
@@ -513,19 +528,18 @@ priv fn copy_images(mut copies: AssetCopies, body: str, refresh: bool = false) n
             if trimmed.starts_with(fence) && width == trimmed.len() { fence = "" }
             continue
         }
-        if width > 0 { fence = trimmed[0..width].clone(); ticks = 0; continue }
-        if trimmed.is_empty() { ticks = 0; continue }
+        if width > 0 { fence = trimmed[0..width].clone(); continue }
+        if trimmed.is_empty() { continue }
         let at = 0u64
         while at < line.len() {
             let start = at
             at += 1
             if line.byte(start) == '`' {
                 while at < line.len() && line.byte(at) == '`' { at += 1 }
-                if ticks == 0 { ticks = at - start }
-                else if ticks == at - start { ticks = 0 }
+                if closing_ticks_after(line, at, at - start) is .Some(end_after) { at = end_after }
                 continue
             }
-            if ticks != 0 || line.byte(start) != '!' || at == line.len() || line.byte(at) != '[' { continue }
+            if line.byte(start) != '!' || at == line.len() || line.byte(at) != '[' { continue }
             at += 1
             let wiki = at < line.len() && line.byte(at) == '['
             if !wiki {
@@ -610,7 +624,7 @@ pub fn WorkspaceStore.import_markdown_report(mut s: WorkspaceStore, dir: str, no
     let items = Vec.new<BatchNoteInput>()
     let ids = Set.new<str>()
     import_folder(mut items, mut ids, root, "", true)?
-    s.save_notes_batch(items.view_of(), now_ms) catch {
+    save_notes_batch_inner(mut s, items.view_of(), now_ms, false, true) catch {
         RevisionConflict { .. } => fail bsqlite.Error.Busy, _ => ?
     }
     let copies = AssetCopies { src: root, dst: workspace_dir(s.path) }

@@ -41,7 +41,7 @@ priv fn remember(mut tx: bsqlite.Database, c: Change) needs { std.sys.Fs } fails
 }
 
 priv fn save(mut tx: bsqlite.Database, id: str, body: str, ms: i64, last: i64) needs { std.sys.Fs } fails { bsqlite.Error } {
-    if last == 0 { daymark_store.validate_new_note_id(id)? }
+    daymark_store.validate_note_id(id)?
     if last == std.i64.MAX { fail bsqlite.Error.IntegerOverflow }
     let kind = if id.starts_with("daily/") { "daily" } else if id.starts_with("projects/") { "project" } else { "note" }
     let parts = id.split("/")

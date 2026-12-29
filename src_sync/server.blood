@@ -102,7 +102,6 @@ pub fn push(path: str, writes: [Write]) -> PushResult needs { std.sys.Fs } fails
                 result.conflicts.push(Change { id: w.id.clone(), rev: 0, sync_seq: 0, deleted: true, body: "", updated_at: 0 })
                 continue
             }
-            if rev == 0 { daymark_store.validate_new_note_id(w.id)? }
             if rev == std.i64.MAX { fail bsqlite.Error.IntegerOverflow }
             let _ = tx.exec_params("INSERT INTO changes(id,rev,deleted,body,updated_at) VALUES(?,?,?,?,?)",
                 [bsqlite.OwnedVal.text(w.id), .Int(rev + 1), .Int(if w.deleted { 1 } else { 0 }), bsqlite.OwnedVal.text(w.body), .Int(w.updated_at)])?

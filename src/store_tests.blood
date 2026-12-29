@@ -507,3 +507,41 @@ test "legacy trailing dots remain editable and exportable but cannot be created 
         assert db.delete_note(id, .Some(1))? == 1 && db.get_note(id)?.is_none()
     }
 }
+
+test "export and import round-trip legacy trailing-dot notes and ignore stray backticks" {
+    provide { std.sys.SystemFs, std.sys.SystemEnv } {
+        let tmp = std.r#test.TempDir.with_prefix("daymark-legacy-rt")?
+        defer std.r#test.TempDir.close_quiet(move tmp)
+        let d = tmp.path()
+        std.sys.Fs.make_dir_all("$d/src")?
+        std.sys.Fs.make_dir_all("$d/dst")?
+        std.sys.Fs.make_dir_all("$d/bt-home")?
+        let src = WorkspaceStore.open("$d/src/daymark.sqlite")?
+        defer WorkspaceStore.close(move src)
+        let _ = src.db.exec("INSERT INTO notes(id,kind,title,body,updated_ms,rev,id_lower) VALUES('notes/Acme Inc.','note','Acme','legacy body',1,1,'notes/acme inc.')")?
+        let _ = src.save_note("notes/fine", "note", "Fine", "fine body", 2)?
+        let exported = src.export_markdown_report("$d/md")?
+        assert exported.notes == 2
+        let dst = WorkspaceStore.open("$d/dst/daymark.sqlite")?
+        defer WorkspaceStore.close(move dst)
+        let imported = dst.import_markdown_report("$d/md", 3)?
+        assert imported.notes == 2
+        assert dst.get_note("notes/Acme Inc.")? is .Some(n) && n.body == "legacy body"
+        assert dst.get_note("notes/fine")? is .Some(n) && n.body == "fine body"
+        assert (try dst.save_note("notes/Other Inc.", "note", "Other", "blocked", 4)) is .Err(.Usage)
+
+        std.sys.Fs.make_dir_all("$d/bt/assets")?
+        std.sys.write_text("$d/bt/assets/p.png", "png-data")?
+        std.sys.write_text("$d/bt/assets/y.png", "ignored")?
+        std.sys.write_text("$d/bt/note.md", "Press the ` key:\n![shot](p.png)\n`![x](../y.png)`")?
+        let bt_in = WorkspaceStore.open("$d/bt-home/daymark.sqlite")?
+        defer WorkspaceStore.close(move bt_in)
+        let rep = bt_in.import_markdown_report("$d/bt", 5)?
+        assert rep.notes == 1 && rep.skipped_assets.is_empty()
+        assert std.sys.Fs.read_text("$d/bt-home/assets/p.png")? == "png-data"
+        assert !std.sys.Fs.exists("$d/bt-home/assets/y.png")?
+        let bt_out = bt_in.export_markdown_report("$d/bt-export")?
+        assert bt_out.notes == 1 && bt_out.skipped_assets.is_empty()
+        assert std.sys.Fs.read_text("$d/bt-export/assets/p.png")? == "png-data"
+    }
+}
