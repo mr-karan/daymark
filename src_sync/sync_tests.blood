@@ -137,3 +137,23 @@ test "authentication, server and network failures abort the push" {
         assert aborted
     }
 }
+
+test "sync keeps local v4 card settings through body updates and case changes" {
+    provide { std.sys.MemFs } {
+        let db = bsqlite.Database.open_memory_rw()?
+        defer bsqlite.Database.close(move db)
+        initialize_local(mut db, "http://localhost")?
+        assert daymark_store.store_pragma(mut db, "PRAGMA user_version")? == 4
+        let c = Change { id: "notes/a", body: "server", deleted: false, rev: 1, sync_seq: 1, updated_at: 10 }
+        assert !apply_change(mut db, c, 10)?
+        let _ = db.exec("UPDATE notes SET pinned=1, archived=1, color='sage'")?
+        assert pending(mut db, 11)?.is_empty()
+        for id in ["notes/a", "notes/A"] {
+            c.id = id.clone()
+            c.rev += 1
+            c.body = "remote ${c.rev}"
+            assert !apply_change(mut db, c, 12)?
+            assert daymark_store.store_pragma(mut db, "SELECT COUNT(*) FROM notes WHERE pinned=1 AND archived=1 AND color='sage'")? == 1
+        }
+    }
+}

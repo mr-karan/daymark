@@ -34,15 +34,19 @@ test "workspace reopens a WAL file with preferences and notes" {
         assert store_pragma(mut s.db, "PRAGMA foreign_keys")? == 1
         assert store_pragma(mut s.db, "PRAGMA trusted_schema")? == 0
         assert store_pragma(mut s.db, "PRAGMA busy_timeout")? == 5000
-        assert store_pragma(mut s.db, "PRAGMA user_version")? == 3
+        assert store_pragma(mut s.db, "PRAGMA user_version")? == 4
         assert s.get_pref("theme")? is .None
         s.set_pref("theme", "light")?
         s.set_pref("theme", "dark")?
         let _ = s.save_note("daily/2026-12-28", "daily", "Today", "Résumé", 110)?
         assert std.sys.Fs.exists("$path-wal")?
+        s.toggle_pin("daily/2026-12-28")?
+        s.toggle_archive("daily/2026-12-28")?
+        s.set_card_color("daily/2026-12-28", "rose")?
         let other = WorkspaceStore.open(path)?
         defer WorkspaceStore.close(move other)
         assert other.get_pref("theme")? == .Some("dark")
+        assert other.get_note("daily/2026-12-28")? is .Some(card) && card.pinned && card.archived && card.color == "rose"
         assert other.get_note("daily/2026-12-28")? is .Some(n) && n.body == "Résumé"
     }
 }
@@ -271,7 +275,7 @@ test "v2 migration preserves existing notes and publishes offline state on exit"
         daymark_store.create_control_tables(mut db.db)?
         let _ = db.db.exec("INSERT INTO notes(id,kind,title,body,updated_ms) VALUES('Plan','note','Title','orchid',1); INSERT INTO ui_state VALUES(1,'Plan','editor','nord',0,0,0,0,0,0,5); PRAGMA user_version=2")?
         daymark_store.init_store(mut db.db, false)?
-        assert store_pragma(mut db.db, "PRAGMA user_version")? == 3
+        assert store_pragma(mut db.db, "PRAGMA user_version")? == 4
         assert db.fts_search("orchid", 2)?.len() == 1
         assert (try db.save_note("plan", "note", "", "second", 2)) is .Err(.Usage)
         let .Some(state) = db.read_ui_state()? else { assert false; return }
@@ -359,5 +363,39 @@ test "daily ids canonicalize case, long segments fail validation, and symlinked 
         assert dst.get_note("daily/2026-12-28")? is .Some(n) && n.kind == "daily" && n.body.contains("from link")
         let updated = dst.save_note("Daily/2026-12-28", "daily", "Today", "updated", 3)?
         assert updated.id == "daily/2026-12-28" && updated.rev == 2
+    }
+}
+
+test "v3 upgrade keeps Markdown, history and FTS and adds durable card metadata once" {
+    provide { std.sys.MemFs } {
+        let db = WorkspaceStore { db: bsqlite.Database.open_memory_rw()?, path: "" }
+        defer WorkspaceStore.close(move db)
+        daymark_store.create_workspace_tables(mut db.db)?
+        daymark_store.create_control_tables(mut db.db)?
+        let _ = db.db.exec("ALTER TABLE ui_state ADD COLUMN running INTEGER NOT NULL DEFAULT 1; ALTER TABLE notes ADD COLUMN id_lower TEXT; CREATE UNIQUE INDEX notes_by_lower ON notes(id_lower); PRAGMA user_version=3")?
+        let _ = db.db.exec("INSERT INTO notes VALUES('River','note','River','orchid',42,7,'river'); INSERT INTO note_revisions(note_id,rev,body,saved_ms) VALUES('River',7,'orchid',42)")?
+        daymark_store.init_store(mut db.db, false)?
+        assert store_pragma(mut db.db, "PRAGMA user_version")? == 4
+        let n = db.list_notes(.None)?[0]
+        assert n.id == "River" && n.rev == 7 && n.updated_ms == 42 && !n.pinned && !n.archived && n.color == ""
+        db.toggle_pin("River")?
+        db.toggle_archive("River")?
+        for slug in ["sand", "sage", "sky", "lavender", "rose", "", "amber"] {
+            db.set_card_color("River", slug)?
+            assert db.list_notes(.Some("note"))?[0].color == slug
+        }
+        assert (try db.set_card_color("River", "green")) is .Err(.Usage)
+        assert (try db.toggle_pin("missing")) is .Err(.NotFound)
+        daymark_store.init_store(mut db.db, false)?
+        let saved = db.all_notes()?[0]
+        assert saved.pinned && saved.archived && saved.color == "amber" && saved.rev == 7 && saved.body == "orchid"
+        assert db.list_revisions("River")?[0].body == "orchid" && db.fts_search("orchid", 2)?.len() == 1
+        let edited = db.save_note("River", "note", "River", "lilac", 43)?
+        assert edited.pinned && edited.archived && edited.color == "amber"
+        let _ = db.rename_note("River", "Stream", .None, 44)?
+        assert db.get_note("Stream")? is .Some(moved) && moved.pinned && moved.archived && moved.color == "amber"
+        db.toggle_pin("Stream")?
+        db.toggle_archive("Stream")?
+        assert db.get_note("Stream")? is .Some(clear) && !clear.pinned && !clear.archived
     }
 }

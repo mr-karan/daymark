@@ -64,7 +64,7 @@ pub fn WorkspaceStore.rename_note(mut s: WorkspaceStore, raw_old: str, raw_new: 
     validate_note_id(old_id)?
     validate_note_id(new_id)?
     s.db.transaction_immediate(|mut tx: bsqlite.Database| -> RenameResult {
-        let rows = tx.query_params("SELECT kind,title,body,rev FROM notes WHERE id=?", [bsqlite.OwnedVal.text(old_id)])?
+        let rows = tx.query_params("SELECT kind,title,body,rev,pinned,archived,color FROM notes WHERE id=?", [bsqlite.OwnedVal.text(old_id)])?
         let .Some(row) = rows.get(0) else { fail bsqlite.Error.NotFound }
         let old_kind = store_text(row, 0)?
         let old_title = store_text(row, 1)?
@@ -90,9 +90,10 @@ pub fn WorkspaceStore.rename_note(mut s: WorkspaceStore, raw_old: str, raw_new: 
         // Copy revisions around delete/insert so FK ON DELETE CASCADE works for both case-only and cross-id renames.
         let _ = tx.exec_params("DELETE FROM notes WHERE id=?", [bsqlite.OwnedVal.text(old_id)])?
         let _ = tx.exec_params(
-            "INSERT INTO notes(id,kind,title,body,updated_ms,rev,id_lower) VALUES(?,?,?,?,?,?,?)",
+            "INSERT INTO notes(id,kind,title,body,updated_ms,rev,id_lower,pinned,archived,color) VALUES(?,?,?,?,?,?,?,?,?,?)",
             [bsqlite.OwnedVal.text(new_id), bsqlite.OwnedVal.text(next_kind), bsqlite.OwnedVal.text(next_title),
-                bsqlite.OwnedVal.text(body), .Int(now_ms), .Int(next_rev), bsqlite.OwnedVal.text(new_lower)]
+                bsqlite.OwnedVal.text(body), .Int(now_ms), .Int(next_rev), bsqlite.OwnedVal.text(new_lower),
+                .Int(store_int(row, 4)?), .Int(store_int(row, 5)?), bsqlite.OwnedVal.text(store_text(row, 6)?)]
         )?
         let insert_rev = tx.prepare("INSERT INTO note_revisions(note_id,rev,body,saved_ms) VALUES(?,?,?,?)")?
         defer { let _ = try end_statement(move insert_rev, mut tx) }

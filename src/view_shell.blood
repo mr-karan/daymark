@@ -46,6 +46,7 @@ priv fn symbol(mut v: ui.View<Msg>, name: str, ink: ui.Color) {
         "chart.bar" => "▥"
         "person.2" => "@"
         "rectangle.3.offgrid" => "▧"
+        "square.grid.2x2" => "⊞"
         "folder" => "▱"
         "plus" => "+"
         "paintpalette" => "◐"
@@ -76,12 +77,13 @@ priv fn note_section(st: AppState, mut v: ui.View<Msg>, p: DaymarkPalette, kind:
         v.row("header", ui.Box { pad: ui.Insets.xy(10.0, 5.0) }) { mut v =>
             v.text("label", heading, label_style(mut v, p.text_subtle, 11.0, ui.FACE_SEMIBOLD))
         }
-        for n in st.notes {
+        for i in 0..st.notes.len() {
+            let n = st.notes[i]
             if n.kind != kind { continue }
             let active = st.main_view == .Editor && n.id == st.active_note_id
             let pending = if active { st.summary.open_tasks } else { n.open_tasks }
             let hint = if pending == 0 { "" } else { "$pending" }
-            nav(mut v, n.id, icon, p, n.title, hint, active, .Open(n.id.clone()))
+            nav(mut v, n.id, icon, p, n.title, hint, active, .OpenAt(i))
         }
     }
 }
@@ -106,6 +108,7 @@ priv fn sidebar(st: AppState, mut v: ui.View<Msg>, p: DaymarkPalette) {
             nav(mut v, "review", "chart.bar", p, "Weekly Review", if mac { "⌘3" } else { "^3" }, st.main_view == .Review, .View(.Review))
             nav(mut v, "people", "person.2", p, "People & Tags", if mac { "⌘4" } else { "^4" }, st.main_view == .People, .View(.People))
             nav(mut v, "board", "rectangle.3.offgrid", p, "Project Board", if mac { "⌘5" } else { "^5" }, st.main_view == .Board, .View(.Board))
+            nav(mut v, "cards", "square.grid.2x2", p, "Cards", if mac { "⌘6" } else { "^6" }, st.main_view == .Cards, .View(.Cards))
             note_section(st, mut v, p, "daily", "DAILY NOTES", "calendar")
             note_section(st, mut v, p, "project", "PROJECTS", "folder")
             note_section(st, mut v, p, "note", "NOTES", "doc.text")
@@ -134,6 +137,8 @@ priv fn shortcuts(st: AppState, mut v: ui.View<Msg>) {
     v.key(.Char { ch: 51 }, cmd, .View(.Review))
     v.key(.Char { ch: 52 }, cmd, .View(.People))
     v.key(.Char { ch: 53 }, cmd, .View(.Board))
+    v.key(.Char { ch: 54 }, cmd, .View(.Cards))
+    if std.os.target_os() == 1u8 { v.key(.Char { ch: 54 }, ui.Mods { ctrl: true }, .View(.Cards)) }
     v.key(.Char { ch: 107 }, cmd, .Palette)
     v.key(.Char { ch: 115 }, cmd, .Save)
     v.key(.Char { ch: 116 }, cmd, .Day(st.today))
@@ -216,5 +221,8 @@ pub fn draw_app(st: AppState, mut v: ui.View<Msg>) {
             } else { draw_planner(st, mut v, p) }
         }
         if st.overlay != .Closed { draw_overlay(st, mut v, p) }
+        else if st.main_view == .Editor && st.editor_mode == .Edit && st.slash is .Some(menu) {
+            draw_slash_menu(st, mut v, p, menu)
+        }
     }
 }

@@ -97,6 +97,7 @@ priv fn apply_change(mut tx: bsqlite.Database, c: Change, now: i64) -> bool need
             if !c.deleted {
                 let _ = tx.exec_params("UPDATE notes SET id_lower=NULL WHERE id=?", [old.clone()])?
                 save(mut tx, c.id, c.body, c.updated_at, last)?
+                let _ = tx.exec_params("UPDATE notes SET (pinned,archived,color)=(SELECT pinned,archived,color FROM notes WHERE id=?) WHERE id=?", [old.clone(), bsqlite.OwnedVal.text(c.id)])?
                 let _ = tx.exec_params("INSERT INTO note_revisions(note_id,rev,body,saved_ms) SELECT ?,rev,body,saved_ms FROM note_revisions WHERE note_id=?", [bsqlite.OwnedVal.text(c.id), old.clone()])?
             }
             let _ = tx.exec_params("DELETE FROM notes WHERE id=?", [old])?

@@ -200,6 +200,7 @@ priv fn draw_planner(st: AppState, mut v: ui.View<Msg>, p: DaymarkPalette) {
         .Review => "Weekly Review"
         .People => "People & Tags"
         .Board => "Project Board"
+        .Cards => "Cards"
         .Editor => return
     }
     v.col("planner", ui.Box { h: .Fill, gap: 18.0, pad: ui.Insets.all(32.0) }) { mut v =>
@@ -208,7 +209,8 @@ priv fn draw_planner(st: AppState, mut v: ui.View<Msg>, p: DaymarkPalette) {
             v.on_click(.Sidebar)
             v.text("title", title, label_style(mut v, p.heading, 29.0, ui.FACE_SEMIBOLD))
             v.space()
-            action(mut v, p, "capture", "+  Quick Capture", .Capture)
+            if st.main_view == .Cards { card_filter(st, mut v, p) }
+            else { action(mut v, p, "capture", "+  Quick Capture", .Capture) }
         }
         if !st.status_msg.is_empty() { v.text("status", st.status_msg, label_style(mut v, p.text_muted, 14.0, ui.FACE_MEDIUM)) }
         match st.main_view {
@@ -216,6 +218,7 @@ priv fn draw_planner(st: AppState, mut v: ui.View<Msg>, p: DaymarkPalette) {
             .Review => review_week(st, mut v, p)
             .People => people(st, mut v, p)
             .Board => board(st, mut v, p)
+            .Cards => draw_cards(st, mut v, p)
             .Editor => {}
         }
     }

@@ -1,0 +1,67 @@
+namespace daymark
+
+@derive(Copy, Eq)
+pub enum SlashCommand { Heading, Task, TimeBlock, Table, CodeBlock, Callout, TodayLink, Template }
+
+pub struct SlashMenu {
+    pub start: Pos
+    pub items: Vec<SlashCommand> = []
+    pub selected: u64 = 0
+}
+
+priv fn slash_label(command: SlashCommand) -> str {
+    match command {
+        .Heading => "Heading"
+        .Task => "Task"
+        .TimeBlock => "Time block"
+        .Table => "Table"
+        .CodeBlock => "Code block"
+        .Callout => "Callout"
+        .TodayLink => "Today link"
+        .Template => "Template"
+    }
+}
+
+priv fn refresh_slash(mut st: AppState, input: str) {
+    let cursor = st.editor.cursor
+    let line = st.editor.lines[cursor.line]
+    let start = if input.contains("/") {
+        let at = cursor.col
+        while at > 0 && line.byte(at - 1) != '/' { at -= 1 }
+        if at == 0 { st.slash = .None; return }
+        Pos { line: cursor.line, col: at - 1 }
+    } else if st.slash is .Some(menu) { menu.start } else { return }
+    st.slash = .None
+    if st.main_view != .Editor || st.editor_mode != .Edit || st.link_popup_open ||
+        start.line != cursor.line || start.col >= cursor.col || line.byte(start.col) != '/' { return }
+    if start.col > 0 && line[0..start.col].trim_end_view().len() == start.col { return }
+    let query = std.text.lower(line[start.col + 1..cursor.col])
+    let next = SlashMenu { start }
+    for command in [SlashCommand.Heading, .Task, .TimeBlock, .Table, .CodeBlock, .Callout, .TodayLink, .Template] {
+        if query.is_empty() || std.text.lower(slash_label(command)).contains(query) { next.items.push(command) }
+    }
+    if !next.items.is_empty() { st.slash = .Some(move next) }
+}
+
+priv fn accept_slash(mut st: AppState, index: u64) {
+    let .Some(menu) = st.slash else { return }
+    if index >= menu.items.len() || st.main_view != .Editor || st.editor_mode != .Edit || st.overlay != .Closed { return }
+    let start = menu.start
+    let end = st.editor.cursor
+    let command = menu.items[index]
+    st.slash = .None
+    if start.line != end.line || start.col >= end.col || st.editor.lines[end.line].byte(start.col) != '/' { return }
+    let text = match command {
+        .Heading => "# "
+        .Task => "- [ ] "
+        .TimeBlock => "09:00-10:00 "
+        .Table => "| Column 1 | Column 2 |\n| --- | --- |\n|  |  |"
+        .CodeBlock => "```\n\n```"
+        .Callout => "> "
+        .TodayLink => "[[${note_id(st.today)}]]"
+        .Template => expand_template(st.slash_template, st.active_note_title, st.today)
+    }
+    replace_range(mut st.editor, start, end, text)
+    if command == .CodeBlock { st.editor.set_cursor(Pos { line: start.line + 1, col: 0 }, false) }
+    if command == .Table { st.editor.set_cursor(Pos { line: start.line + 2, col: 2 }, false) }
+}

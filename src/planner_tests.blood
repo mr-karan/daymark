@@ -37,8 +37,8 @@ test "quick capture, theme picker and planner shortcuts work in a real scene" {
         let w = ui.Scene.open<Msg>(640, 1280.0, 820.0)
         let text = ui.OutlineText { advance: 8.5 }
         let cmd = ui.Mods { cmd: true }
-        for n in 0..5 {
-            let views = [MainView.Editor, .Tasks, .Review, .People, .Board]
+        for n in 0..6 {
+            let views = [MainView.Editor, .Tasks, .Review, .People, .Board, .Cards]
             let _ = w.step_with(st, mut sh, text, draw_app)
             w.input_with(mut st, .Key { key: .Char { ch: 49 + n.to_u32() }, mods: cmd }, draw_app, on_msg)
             assert st.main_view == views[n]
