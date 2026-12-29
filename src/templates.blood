@@ -1,5 +1,7 @@
 namespace daymark
 
+priv const DEFAULT_SLASH_TEMPLATE: str = "## {{title}} · {{date}}\n\n- [ ] "
+
 pub fn expand_template(tmpl: str, title: str, date: DayDate) -> str {
     tmpl
         .replace("{{date}}", format_iso(date))

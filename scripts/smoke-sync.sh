@@ -74,12 +74,12 @@ sqlite3 "$a/daymark.sqlite" "PRAGMA foreign_keys=ON; DELETE FROM notes WHERE id=
 sync_home sync "$a"
 sync_home sync "$b"
 [[ -z $(note "$b") && $(copy_count "$b" divergent) == 1 && $(copy_count "$b" second) == 1 ]]
-[[ $(sqlite3 "$b/daymark.sqlite" 'PRAGMA user_version') == 3 ]]
+[[ $(sqlite3 "$b/daymark.sqlite" 'PRAGMA user_version') == 4 ]]
 [[ $(sqlite3 "$root/server/sync.sqlite" 'PRAGMA journal_mode') == wal ]]
 .build/daymark --home "$b" --export-md "$root/export"
 [[ ! -f "$root/export/notes/shared.md" ]]
 sync_home status "$b"
-echo 'deletion propagated, conflict copies exported, schema v3, server WAL'
+echo 'deletion propagated, conflict copies exported, schema v4, server WAL'
 
 edit "$b" remote
 sync_home push "$b"

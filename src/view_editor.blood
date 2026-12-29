@@ -371,3 +371,38 @@ priv fn backlinks(st: AppState, mut v: ui.View<Msg>, p: DaymarkPalette) {
         }
     }
 }
+
+priv fn draw_slash_menu(st: AppState, mut v: ui.View<Msg>, p: DaymarkPalette, menu: SlashMenu) {
+    let line = menu.start.line
+    let text = st.editor.lines[line]
+    let parsed = st.parsed_lines[line]
+    let offset = first_visible_col(st, mut v, line)
+    let x = prefix_x(mut v, text, parsed, menu.start.col) - prefix_x(mut v, text, parsed, offset)
+    let y = st.viewport_y + line.to_f32() * LINE_HEIGHT - st.editor_scroll_y
+    let height = menu.items.len().to_f32() * 30.0 + 12.0
+    let below = y + LINE_HEIGHT + 3.0
+    let top = std.num.max(0.0, if below + height < v.vp().h { below } else { y - height - 3.0 })
+    let left = std.num.max(0.0, std.num.min(v.vp().w - 236.0, st.viewport_x + 10.0 + x))
+    v.col("slash_layer", ui.Box { pad: ui.Insets { top, left } }) { mut v =>
+        v.col("commands", ui.Box {
+            w: .Fixed(224.0), pad: ui.Insets.all(6.0),
+            style: v.style(ui.Style { bg: .Some(p.surface), border: .Some(p.border), border_w: 1.0, radius: 10.0 })
+        }) { mut v =>
+            for i in 0..menu.items.len() {
+                let selected = i == menu.selected
+                let bg = if selected { p.accent_soft } else { p.surface }
+                v.row_ix(i, ui.Box {
+                    h: .Fixed(30.0), pad: ui.Insets.xy(10.0, 0.0), align: .Center,
+                    style: v.style(ui.Style { bg: .Some(bg), hover_bg: .Some(p.surface_alt), radius: 6.0 })
+                }) { mut v =>
+                    v.text("label", slash_label(menu.items[i]), label_style(mut v, p.heading, 14.0, ui.FACE_MEDIUM))
+                    if selected {
+                        v.space()
+                        v.text("key", "↵", label_style(mut v, p.accent, 14.0, ui.FACE_MEDIUM))
+                    }
+                }
+                v.on_click(.AcceptSlash(i))
+            }
+        }
+    }
+}

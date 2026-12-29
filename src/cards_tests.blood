@@ -1,0 +1,104 @@
+namespace daymark
+
+priv fn click_node(mut w: ui.Scene<Msg>, mut st: AppState, id: ui.Id) {
+    let .Some(r) = w.rect_of(id) else { assert false; return }
+    let x = r.x + r.w * 0.5
+    let y = r.y + r.h * 0.5
+    w.input_with(mut st, .Down { x, y }, draw_app, on_msg)
+    w.input_with(mut st, .Up { x, y }, draw_app, on_msg)
+}
+
+test "Cards route clicks to the owning note, filter archived cards and compose in place" {
+    provide { std.sys.MemFs } {
+        assert parse_options(["--view", "cards"]) is .Some(o) && o.main_view == .Cards
+        let db = WorkspaceStore.open_memory()?
+        defer WorkspaceStore.close(move db)
+        let st = sample_state()
+        let _ = db.save_note("notes/list", "note", "Packing", "# Packing\n\n- [ ] Map", 2)?
+        let _ = db.save_note("notes/other", "note", "Other", "Unchanged", 1)?
+        load_notes(mut db, mut st)?
+        let _ = reduce(mut st, .View(.Cards))
+        let sh = ui.Window.headless(.Dark)
+        let w = ui.Scene.open<Msg>(640, 1280.0, 820.0)
+        let text = ui.OutlineText { advance: 8.5 }
+        let planner = ui.key("studio").child("panes").child("planner")
+        let active = planner.child("active")
+        let card = active.child("Others").child("grid").index(0)
+        let pinned = active.child("Pinned").child("grid").index(0)
+        let _ = w.step_with(st, mut sh, text, draw_app)
+        click_node(mut w, mut st, card.child("body").index(0).child("check"))
+        assert st.pending.len() == 1 && st.pending[0] is .Task(id, 2, .Toggle) && id == "notes/list"
+        let effect3 = st.pending.remove(0)?
+        let _ = handle_effect(mut db, mut st, move effect3, "", 3)?
+        assert db.get_note("notes/list")? is .Some(n) && n.body == "# Packing\n\n- [x] Map"
+        assert db.get_note("notes/other")? is .Some(other) && other.body == "Unchanged"
+        for id in [card.child("header").child("pin"), pinned.child("tools").child("sky"), pinned.child("tools").child("archive")] {
+            w.invalidate()
+            let _ = w.step_with(st, mut sh, text, draw_app)
+            click_node(mut w, mut st, id)
+            assert st.pending.len() == 1 && st.pending[0] is .Card(_, _)
+            let effect4 = st.pending.remove(0)?
+            let _ = handle_effect(mut db, mut st, move effect4, "", 4)?
+        }
+        assert st.notes[0].pinned && st.notes[0].archived && st.notes[0].color == "sky"
+        w.invalidate()
+        let _ = w.step_with(st, mut sh, text, draw_app)
+        assert w.rect_of(pinned).is_none()
+        click_node(mut w, mut st, planner.child("heading").child("filter").child("Archived"))
+        assert st.cards_archived
+        let _ = w.step_with(st, mut sh, text, draw_app)
+        let archived = planner.child("archived").child("Pinned").child("grid").index(0)
+        click_node(mut w, mut st, archived.child("body"))
+        assert st.pending[0] is .OpenNote(id) && id == "notes/list"
+        let effect5 = st.pending.remove(0)?
+        let _ = handle_effect(mut db, mut st, move effect5, "", 5)?
+        assert st.main_view == .Editor && st.active_note_id == "notes/list"
+        let _ = reduce(mut st, .View(.Cards))
+        w.invalidate()
+        let _ = w.step_with(st, mut sh, text, draw_app)
+        click_node(mut w, mut st, planner.child("composer"))
+        let _ = w.step_with(st, mut sh, text, draw_app)
+        focus_input(mut w, mut st)
+        w.input_with(mut st, .Commit { text: " Sunset " }, draw_app, on_msg)
+        w.input_with(mut st, .Key { key: .Enter }, draw_app, on_msg)
+        assert st.pending.len() == 1 && st.pending[0] is .CreateCard(title) && title == "Sunset"
+        let effect6 = st.pending.remove(0)?
+        let _ = handle_effect(mut db, mut st, move effect6, "", 6)?
+        assert !st.cards_archived && st.card_draft.is_none() && st.main_view == .Cards
+        assert db.get_note("notes/6")? is .Some(new_note) && new_note.body == "# Sunset\n\n"
+    }
+}
+
+test "card tints keep normal text readable in both Daymark themes" {
+    for theme in [ThemeId.DaymarkDark, .DaymarkLight] {
+        let p = palette(theme)
+        for name in CARD_COLORS {
+            let bg = card_background(p, name)
+            assert bg != p.surface
+            for ink in [p.text, p.heading] {
+                assert color.contrast_ratio(color.Rgb.new(bg.r, bg.g, bg.b), color.Rgb.new(ink.r, ink.g, ink.b)) >= 4.5
+            }
+        }
+    }
+}
+
+test "warm Cards redraw allocates nothing for both narrow and desktop grids" {
+    let st = bench_cards(DayDate { year: 2026, month: 12, day: 31 })
+    for width in [520.0f32, 1280.0] {
+        let sh = ui.Window.headless(.Dark)
+        let w = ui.Scene.open<Msg>(640, width, 820.0)
+        let text = ui.OutlineText { advance: 8.5 }
+        let _ = w.step_with(st, mut sh, text, draw_app)
+        w.invalidate()
+        let _ = w.step_with(st, mut sh, text, draw_app)
+        w.invalidate()
+        let before = std.perf.heap_allocs()
+        let frame = w.step_with(st, mut sh, text, draw_app)
+        assert std.perf.heap_allocs() == before
+        assert !(frame is .Idle)
+        let grid = ui.key("studio").child("panes").child("planner").child("active").child("Pinned").child("grid")
+        let .Some(first) = w.rect_of(grid.index(0)) else { assert false; return }
+        let .Some(second) = w.rect_of(grid.index(1)) else { assert false; return }
+        if width < 600.0 { assert first.y < second.y } else { assert first.y == second.y && first.x < second.x }
+    }
+}

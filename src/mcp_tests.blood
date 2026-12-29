@@ -74,6 +74,22 @@ test "MCP session reads, edits, searches, schedules and queues live commands" {
     }
 }
 
+test "MCP note patch returns the saved card metadata" {
+    provide { std.sys.MemFs, std.sys.Clock.Fixed } {
+        let db = WorkspaceStore.open_memory()?
+        defer WorkspaceStore.close(move db)
+        let s = new_session(false)?
+        let _ = ready_session(mut s)?
+        let _ = db.save_note("notes/river", "note", "River", "old", 1)?
+        db.toggle_pin("notes/river")?
+        db.toggle_archive("notes/river")?
+        db.set_card_color("notes/river", "sage")?
+        let result = call_rpc(mut s, mut db, "note_patch", r#"{"note_id":"notes/river","line_index":0,"expect":"old","replacement":"new"}"#)?
+        assert result.contains("\"body\":\"new\"") && result.contains("\"rev\":2")
+        assert result.contains("\"pinned\":true") && result.contains("\"archived\":true") && result.contains("\"color\":\"sage\"")
+    }
+}
+
 test "read-only MCP session omits mutations and rejects attempts before dispatch" {
     let s = new_session(true)?
     let list = ready_session(mut s)?
