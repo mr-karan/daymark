@@ -1,17 +1,7 @@
 namespace daymark
 
-// Blood 0.0.26's bsqlite supports MATCH and external-content FTS5, but
-// rejects the maintenance commands. Keep the fallback inside one snapshot.
+// Plain doctor uses a pinned reader. The FTS5 integrity command requires a writer.
 priv fn check_index(mut db: bsqlite.Database) needs { std.sys.Fs } fails { bsqlite.Error } {
-    match (try db.exec("INSERT INTO notes_fts(notes_fts,rank) VALUES('integrity-check',1)")) {
-        .Ok(_) => return
-        .Err(.Unsupported) => {}
-        .Err(e) => fail e
-    }
-    db.transaction(|mut tx: bsqlite.Database| { check_postings(mut tx)? })?
-}
-
-priv fn check_postings(mut db: bsqlite.Database) needs { std.sys.Fs } fails { bsqlite.Error } {
     let notes = db.query("SELECT rowid,title,body FROM notes ORDER BY rowid")?
     let sizes = db.query("SELECT id,hex(sz) FROM notes_fts_docsize ORDER BY id")?
     if notes.len() != sizes.len() { fail bsqlite.Error.Corrupt }
@@ -57,6 +47,6 @@ priv fn rebuild_index(mut db: bsqlite.Database) needs { std.sys.Fs } fails { bsq
         }
         let _ = tx.exec(daymark_store.FTS_SCHEMA)?
         let _ = tx.exec("INSERT INTO notes_fts(rowid,title,body) SELECT rowid,title,body FROM notes")?
-        check_postings(mut tx)?
+        check_index(mut tx)?
     })?
 }

@@ -22,6 +22,7 @@ priv fn run_control(mut db: WorkspaceStore, mut st: AppState, command: AgentComm
         return
     }
     let c = parse_control(command.cmd, command.payload)?
+    if st.overlay is .Help(_) { st.overlay = .Closed }
     let effect: ReduceEffect = match command.cmd {
         "open_note" => {
             let id = if c.note_id == "today" { note_id(st.today) } else { c.note_id.clone() }

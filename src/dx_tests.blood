@@ -39,6 +39,10 @@ test "invalid structured task fields leave today missing and valid tasks create 
             let result = call_rpc(mut s, mut db, "task_create", "{\"note_id\":\"today\",\"text\":\"Work\",$field}")?
             assert result.contains("\"isError\":true")
         }
+        for token in ["due:2026-12-30", "@2026-12-30", ">2026-12-30"] {
+            let args = "{\"note_id\":\"today\",\"text\":\"Work $token\",\"due\":\"2026-12-29\"}"
+            assert call_rpc(mut s, mut db, "task_create", args)?.contains("\"isError\":true")
+        }
         assert db.all_notes()?.is_empty()
         for text in ["A", "B"] {
             let _ = call_rpc(mut s, mut db, "task_create", "{\"note_id\":\"today\",\"text\":\"$text\",\"section\":\"Inbox\"}")?
@@ -119,6 +123,8 @@ test "MCP card updates refresh the live desktop without touching a dirty draft" 
 }
 
 test "CLI flags stay scoped to the selected command" {
+    assert parse_options(["publish", "--help"]) is .Some(long) && long.command is .Help
+    assert parse_options(["publish", "-h"]) is .Some(short) && short.command is .Help
     assert parse_options(["doctor", "--repair"]) is .Some(d) && d.repair
     assert parse_options(["stats", "--json"]) is .Some(s) && s.json
     assert parse_options(["mcp", "setup", "--read-only", "--format", "codex"]) is .Some(c) && c.format == "codex" && c.read_only
@@ -127,4 +133,64 @@ test "CLI flags stay scoped to the selected command" {
     assert parse_options(["doctor", "--json"]).is_none()
     assert parse_options(["completions", "invalid"]).is_none()
     assert parse_options(["--help-ui", "--themes"]).is_none()
+}
+
+test "agent commands switch view and theme while Agent Setup is open" {
+    provide { std.sys.MemFs } {
+        let db = WorkspaceStore.open_memory()?
+        defer WorkspaceStore.close(move db)
+        let st = sample_state()
+        let _ = db.enqueue_agent_command("switch_view", r#"{"view":"board"}"#, 1)?
+        let _ = db.enqueue_agent_command("set_theme", r#"{"slug":"nord"}"#, 2)?
+        let commands = db.poll_pending_commands()?
+        st.overlay = .Help(.Agent)
+        run_control(mut db, mut st, commands[0], "", 3)?
+        assert st.main_view == .Board && st.overlay == .Closed
+        st.overlay = .Help(.Agent)
+        run_control(mut db, mut st, commands[1], "", 4)?
+        assert snapshot(st, 4).theme_slug == "nord" && st.overlay == .Closed
+    }
+}
+
+test "doctor and stats reject a missing workspace without creating it" {
+    provide { std.sys.MemFs, std.sys.SystemEnv, std.sys.Clock.Fixed, ui.WindowHost } {
+        for args in [["doctor", "--home", "missing"], ["stats", "--home", "missing"]] {
+            let .Some(opts) = parse_options(args) else { assert false; return }
+            provide { std.sys.Stdio.Capture } {
+                assert workspace(opts)? == 1
+                assert !std.sys.Fs.exists("missing")?
+                assert std.sys.Stdio.Capture.stdout_bytes().is_empty()
+                let errors = std.sys.Stdio.Capture.stderr_bytes()
+                assert std.bytes.to_str(errors.view_of())? == "No Daymark workspace at missing\n"
+            }
+        }
+        provide { std.sys.Stdio.Capture } {
+            assert workspace(Options { command: .Doctor, repair: true, home: "missing" })? == 1
+            assert !std.sys.Fs.exists("missing")?
+        }
+    }
+}
+
+test "doctor and stats inspect v3 notes without migrating the workspace" {
+    provide { std.sys.SystemFs, std.sys.SystemEnv, std.sys.Clock.Fixed, std.sys.Stdio.Capture, ui.WindowHost } {
+        let tmp = std.r#test.TempDir.with_prefix("daymark-inspect")?
+        defer std.r#test.TempDir.close_quiet(move tmp)
+        let home = tmp.path()
+        let path = "$home/daymark.sqlite"
+        {
+            let db = bsqlite.Database.open_rw(path)?
+            defer bsqlite.Database.close(move db)
+            daymark_store.create_workspace_tables(mut db)?
+            daymark_store.create_control_tables(mut db)?
+            let _ = db.exec("ALTER TABLE ui_state ADD COLUMN running INTEGER NOT NULL DEFAULT 1; ALTER TABLE notes ADD COLUMN id_lower TEXT; CREATE UNIQUE INDEX notes_by_lower ON notes(id_lower); PRAGMA user_version=3")?
+            let _ = db.exec("INSERT INTO notes VALUES('River','note','River','orchid',42,7,'river')")?
+        }
+        for opts in [Options { command: .Doctor, home: home.clone() }, Options { command: .Stats, home, json: true }] {
+            assert workspace(opts)? == 0
+            let reader = bsqlite.Database.open(path)?
+            defer bsqlite.Database.close(move reader)
+            assert store_pragma(mut reader, "PRAGMA user_version")? == 3
+        }
+        assert std.sys.Stdio.Capture.stdout_text()?.contains("\"notes\":1")
+    }
 }

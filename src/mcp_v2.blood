@@ -57,7 +57,7 @@ priv fn task_line(a: CreateTaskArgs) -> str fails { bsqlite.Error } {
         line.push(match n { 1 => " !", 2 => " !!", 3 => " !!!", _ => fail bsqlite.Error.Usage })
     }
     if a.due is .Some(date) {
-        if parse_iso(date).is_none() { fail bsqlite.Error.Usage }
+        if parse_iso(date).is_none() || !parse_line(line).date_refs.is_empty() { fail bsqlite.Error.Usage }
         line.push(" due:$date")
     }
     if a.every is .Some(rule) {
