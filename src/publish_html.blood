@@ -54,9 +54,24 @@ priv fn web_url(url: str) -> bool {
     prefix < url.len() && url.byte(prefix) != '/' && url.byte(prefix) != '?' && url.byte(prefix) != '#'
 }
 
+priv fn link_destination_end(value: str) -> u64 {
+    let end = 0u64
+    while end < value.len() && !std.text.is_ascii_space(value.byte(end)) { end += 1 }
+    if end == value.len() { return end }
+    let title = value[end..value.len()].trim_view()
+    if title.len() >= 2 && ((title.starts_with("\"") && title.ends_with("\"")) ||
+        (title.starts_with("'") && title.ends_with("'")) ||
+        (title.starts_with("(") && title.ends_with(")"))) { return end }
+    0
+}
+
 priv fn safe_href(url: str) -> bool {
     if !url_chars(url) || url.starts_with("//") { return false }
-    if url.contains(":") { return web_url(url) || std.text.lower(url).starts_with("mailto:") }
+    for i in 0..url.len() {
+        let b = url.byte(i)
+        if b == '/' || b == '?' || b == '#' { break }
+        if b == ':' { return web_url(url) || std.text.lower(url).starts_with("mailto:") }
+    }
     for part in url.split("/") { if part == ".." { return false } }
     true
 }
@@ -104,7 +119,8 @@ priv fn inline_html(mut site: Site, source: u64, s: str, depth: u64 = 0) -> str 
         } else if run.kind is .Token(.Tag) {
             out.push(html_link(.Some(site_tag(mut site, source, part[1..part.len()])), part))
         } else if run.kind is .Url {
-            let url = s[run.end + 2..run.next - 1]
+            let value = s[run.end + 2..run.next - 1].trim_view()
+            let url = value[0..link_destination_end(value)]
             let target: Option<str> = if safe_href(url) { .Some(url.clone()) } else { .None }
             out.push(html_link(target, part))
         } else if run.kind is .Token(.Code) {
@@ -143,9 +159,14 @@ priv fn list_html(mut site: Site, source: u64, lines: [str], mut i: u64, first: 
         let text = line[item.content..line.len()].trim_view()
         out.push("<li>")
         let start = 0u64
-        if text.starts_with("[ ]") || text.starts_with("[x]") || text.starts_with("[X]") {
-            let checked = if text.byte(1) == ' ' { "" } else { " checked" }
-            out.push("<input type=\"checkbox\" disabled$checked> ")
+        if text.starts_with("[") && task_marker("- $text", 0) is .Some(status) {
+            let attrs = match status {
+                .Done => " checked"
+                .Cancelled => " aria-label=\"Cancelled\""
+                .Scheduled => " aria-label=\"Scheduled\""
+                .Open => ""
+            }
+            out.push("<input type=\"checkbox\" disabled$attrs> ")
             start = skip_spaces(text, 3)
         }
         out.push(inline_html(mut site, source, text[start..text.len()]))
@@ -211,6 +232,7 @@ priv fn fence_width(s: str) -> u64 {
     if !s.starts_with("```") && !s.starts_with("~~~") { return 0 }
     let width = 3u64
     while width < s.len() && s.byte(width) == s.byte(0) { width += 1 }
+    if s.byte(0) == '`' && s[width..s.len()].contains("`") { return 0 }
     width
 }
 
@@ -351,9 +373,9 @@ priv fn site_layout(opts: PublishOptions, title: str, body: str, nested: bool) -
     html.push("<link rel=\"stylesheet\" href=\"${root}style.css\"><script defer src=\"${root}search.js\"></script></head>\n")
     html.push("<body data-root=\"$root\"><header><nav><a class=\"brand\" href=\"${root}index.html\">$brand</a>")
     html.push("<a href=\"${root}tags/index.html\">Tags</a><a href=\"${root}feed.xml\">RSS</a>")
-    html.push(r#"<button type="button" id="theme" aria-label="Toggle light and dark mode">Theme</button></nav>
-<div class="search"><input type="search" id="query" placeholder="Search notes…" aria-label="Search notes" autocomplete="off">
-<ul hidden id="results" aria-live="polite"></ul></div></header>
+    html.push(r#"<button type="button" id="dmTheme" aria-label="Toggle light and dark mode">Theme</button></nav>
+<div class="search"><input type="search" id="dmQuery" placeholder="Search notes…" aria-label="Search notes" autocomplete="off">
+<ul hidden id="dmResults" aria-live="polite"></ul></div></header>
 <main>"#)
     html.push(body)
     html.push("</main></body></html>\n")
@@ -362,7 +384,7 @@ priv fn site_layout(opts: PublishOptions, title: str, body: str, nested: bool) -
 
 priv const SITE_JS: str = r#"
 const page = document.documentElement;
-const toggle = document.getElementById('theme');
+const toggle = document.getElementById('dmTheme');
 function theme(value) {
   page.dataset.theme = value;
   toggle.textContent = value === 'dark' ? 'Light mode' : 'Dark mode';
@@ -374,8 +396,8 @@ toggle.onclick = () => {
   theme(page.dataset.theme === 'dark' ? 'light' : 'dark');
   try { localStorage.setItem('daymark-theme', page.dataset.theme); } catch {}
 };
-const query = document.getElementById('query');
-const results = document.getElementById('results');
+const query = document.getElementById('dmQuery');
+const results = document.getElementById('dmResults');
 query.oninput = () => {
   const q = query.value.trim().toLowerCase();
   results.replaceChildren();
@@ -414,8 +436,8 @@ nav a:hover,.directory a:hover,aside a:hover{text-decoration:underline}
 button,input{background:var(--soft);color:inherit;font:inherit;border:1px solid var(--line);border-radius:.55rem;padding:.4rem .8rem;max-width:100%}
 button{cursor:pointer;font-size:.875rem;white-space:nowrap}
 .search{position:relative}
-#results{position:absolute;right:0;width:min(28rem,90vw);max-height:60vh;overflow:auto;background:var(--paper);padding:1rem;border:1px solid var(--line);border-radius:.55rem;list-style:none;z-index:1}
-#results a{display:block;padding:.35rem}
+#dmResults{position:absolute;right:0;width:min(28rem,90vw);max-height:60vh;overflow:auto;background:var(--paper);padding:1rem;border:1px solid var(--line);border-radius:.55rem;list-style:none;z-index:1}
+#dmResults a{display:block;padding:.35rem}
 .reader{display:grid;grid-template-columns:minmax(0,1fr) 14rem;gap:4rem}
 article{grid-column:1;grid-row:1;min-width:0;font:1.12rem/1.75 Georgia,serif}
 h1,h2,h3,h4,h5,h6{font-family:system-ui,sans-serif;line-height:1.25;margin:1.6em 0 .65em;scroll-margin:1rem}

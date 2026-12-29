@@ -82,11 +82,22 @@ priv fn unique_slug(mut used: Set<str>, title: str) -> str {
 priv fn index_site(home: str, notes: [StoredNote], include_daily: bool) -> Site {
     let site = Site { home: home.clone() }
     let _ = site.tag_names.insert("index")
-    let names = Set.new<str>()
+    let ids = Vec.new<str>()
     for n in notes {
         if !include_daily && (n.kind == "daily" || std.text.lower(n.id).starts_with("daily/")) { continue }
+        ids.push(n.id.clone())
+    }
+    // Allocate colliding slugs by ID, independent of the newest-first display order.
+    ids.sort()
+    let names = Set.new<str>()
+    let files = Map.new<str, str>()
+    for id in move ids {
+        let file = "${unique_slug(mut names, note_stem(id))}.html"
+        files.insert(id, file)
+    }
+    for n in notes {
+        let .Some(file) = files.remove(n.id) else { continue }
         let title = if n.title.trim().is_empty() { note_stem(n.id) } else { n.title.clone() }
-        let file = "${unique_slug(mut names, note_stem(n.id))}.html"
         let page = SitePage { file, lines: split_lines(n.body) }
         index_blocks(mut page)
         site.by_id.insert(n.id.clone(), site.notes.len())
@@ -117,13 +128,13 @@ priv fn site_tag(mut site: Site, source: u64, tag: str) -> str {
 
 priv fn site_wiki(mut site: Site, source: u64, spec: str) -> Option<str> {
     let (target, heading, block) = parse_link_spec(spec)
-    if block.is_some() { return .None }
     let dest = source
     if !target.is_empty() {
         let .Some(id) = resolve_link_target(target, site.notes.view_of()) else { return .None }
         let .Some(idx) = site.by_id.get_cloned(id) else { return .None }
         dest = idx
-    } else if heading.is_none() { return .None }
+    } else if heading.is_none() && block.is_none() { return .None }
+    if block is .Some(id) && block_line(site.pages[dest].lines.view_of(), id).is_none() { return .None }
     let url = site.pages[dest].file.clone()
     if heading is .Some(text) {
         let anchor = site_slug(text)
@@ -205,11 +216,11 @@ priv fn site_files(mut site: Site, opts: PublishOptions) -> Vec<SiteFile> needs 
     files.push(SiteFile { path: "search-index.json", text: json.clone() })
     // A local script also works under file://, where browsers block fetch of sibling JSON.
     files.push(SiteFile { path: "search.js", text: "const notes = ${json.replace("<", "\\u003c")};\n$SITE_JS" })
-    deployment_files(mut files, opts.deploy)
+    deployment_files(mut files, opts.deploy, site)
     files
 }
 
-priv fn deployment_files(mut files: Vec<SiteFile>, deploy: Deploy) {
+priv fn deployment_files(mut files: Vec<SiteFile>, deploy: Deploy, site: Site) {
     match deploy {
         .None => {}
         .GitHubPages => files.push(SiteFile { path: ".github/workflows/deploy-notes.yml", text: r#"name: Deploy notes
@@ -257,16 +268,16 @@ directory = "."
 }
 "# })
         .Docker => {
-            files.push(SiteFile { path: "Dockerfile", text: r#"FROM nginx:alpine
+            let docker = r#"FROM nginx:alpine
 COPY nginx.conf /etc/nginx/conf.d/default.conf
 WORKDIR /usr/share/nginx/html
 COPY index.html feed.xml style.css search.js search-index.json ./
-COPY notes/ notes/
 COPY tags/ tags/
-COPY assets/ assets/
-RUN chmod -R a+rX .
-EXPOSE 80
-"# })
+"#
+            if !site.notes.is_empty() { docker.push("COPY notes/ notes/\n") }
+            if !site.images.is_empty() { docker.push("COPY assets/ assets/\n") }
+            docker.push("RUN chmod -R a+rX .\nEXPOSE 80\n")
+            files.push(SiteFile { path: "Dockerfile", text: docker })
             files.push(SiteFile { path: "nginx.conf", text: r#"server {
     listen 80;
     root /usr/share/nginx/html;
@@ -318,6 +329,24 @@ priv fn site_dir(path: str) needs { std.sys.Fs } fails { bsqlite.Error, std.sys.
     if !(std.sys.Fs.lstat(path)?.kind is .Dir) || std.sys.Fs.resolve(path)? != path { fail bsqlite.Error.Usage }
 }
 
+// A first publish creates empty output directories before committing its marker.
+priv fn check_new_site(root: str, interrupted: bool) needs { std.sys.Fs } fails { bsqlite.Error, std.sys.IoError } {
+    for entry in std.sys.Fs.list(root)? {
+        if !interrupted { fail bsqlite.Error.Usage }
+        let name = entry.name
+        if name == ".daymark-site.tmp" { continue }
+        if !(entry.kind is .Dir) { fail bsqlite.Error.Usage }
+        if name == ".github" {
+            for child in std.sys.Fs.list("$root/.github")? {
+                if child.name != "workflows" || !(child.kind is .Dir) ||
+                    !std.sys.Fs.list("$root/.github/workflows")?.is_empty() { fail bsqlite.Error.Usage }
+            }
+        } else if !(name is "notes" | "tags" | "assets") || !std.sys.Fs.list("$root/$name")?.is_empty() {
+            fail bsqlite.Error.Usage
+        }
+    }
+}
+
 priv fn prepare_site(opts: PublishOptions, site: Site, user_home: str, paths: [str]) -> str needs { std.sys.Fs } fails { bsqlite.Error, std.sys.IoError } {
     let dir = opts.out_dir
     if dir.is_empty() { fail bsqlite.Error.Usage }
@@ -328,6 +357,7 @@ priv fn prepare_site(opts: PublishOptions, site: Site, user_home: str, paths: [s
 
     let marker = "$root/.daymark-site"
     let prior = Set.new<str>()
+    let marker_tmp = existing_file("$marker.tmp")?
     if existing_file(marker)? {
         let manifest = std.sys.Fs.read_text(marker) catch { _ => fail bsqlite.Error.Usage }
         if !manifest.starts_with("Daymark site v1\n") { fail bsqlite.Error.Usage }
@@ -337,7 +367,7 @@ priv fn prepare_site(opts: PublishOptions, site: Site, user_home: str, paths: [s
             if !generated_name(names[i]) { fail bsqlite.Error.Usage }
             let _ = prior.insert(names[i].clone())
         }
-    } else if !std.sys.Fs.list(root)?.is_empty() { fail bsqlite.Error.Usage }
+    } else { check_new_site(root, marker_tmp)? }
 
     for name in ["notes", "tags", "assets"] { site_dir("$root/$name")? }
     if opts.deploy is .GitHubPages || prior.contains(".github/workflows/deploy-notes.yml") {
@@ -355,13 +385,15 @@ priv fn prepare_site(opts: PublishOptions, site: Site, user_home: str, paths: [s
     // Prune retired pages even on an ordinary refresh (e.g. daily notes just excluded).
     // Never recurse through a directory or follow an output symlink.
     let retired = Vec.new<str>()
+    if marker_tmp { retired.push("$marker.tmp") }
     for path in prior.items_view() {
+        if existing_file("$root/$path.tmp")? { retired.push("$root/$path.tmp") }
         if (opts.clean || !next.contains(path)) && existing_file("$root/$path")? {
             retired.push("$root/$path")
         }
     }
     for path in retired { std.sys.Fs.remove(path)? }
-    publish_file(marker, manifest)?
+    publish_file(marker, manifest, 0o644)?
     root
 }
 
@@ -374,11 +406,11 @@ priv fn publish_site(mut db: WorkspaceStore, home: str, opts: PublishOptions, us
     for file in site.images.values_view() { paths.push(file.clone()) }
     try {
         let root = prepare_site(opts, site, user_home, paths.view_of())?
-        for file in files { publish_file("$root/${file.path}", file.text)? }
+        for file in files { publish_file("$root/${file.path}", file.text, 0o644)? }
         for path in site.images.keys_view() {
             let .Some(file) = site.images.get_view(path) else { fail bsqlite.Error.Usage }
             let data = std.sys.Fs.read_regular_bounded_nofollow(path, MAX_IMAGE_BYTES)?
-            publish_file("$root/$file", data.view_of())?
+            publish_file("$root/$file", data.view_of(), 0o644)?
         }
     } catch { std.sys.IoError { .. } => fail bsqlite.Error.Io, _ => ? }
     site.notes.len()

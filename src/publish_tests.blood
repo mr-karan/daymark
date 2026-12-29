@@ -36,6 +36,8 @@ test "publish renders escaped Markdown, links, headings, tag pages and offline s
   1. Nested
   2. Second
 - [ ] Next
+- [-] Skip
+- [>] Later
 | A | B |
 | :- | -: |
 | <x> | **hi** |
@@ -49,6 +51,9 @@ test "publish renders escaped Markdown, links, headings, tag pages and offline s
 ~~~
 <script>alert(1)</script>
 [x](javascript:evil) [a](DATA:text/html) [b](java	script:evil) [c](//evil)
+[fragment](#sec:1) [path](folder/a:b "Title") [query](?t=12:00) [unsafe](javascript:evil "Title")
+```code```
+## After
 [wiki](https://example.org/a_(b)) [web](https://example.org/?a=1&b=2) [mail](mailto:me@example.org) [local](page.html)
 "##
         let _ = db.save_note("notes/Alpha", "note", "A & B", body, 1)?
@@ -61,6 +66,8 @@ test "publish renders escaped Markdown, links, headings, tag pages and offline s
             "href=\"beta.html#new-heading\">Read more</a>", "class=\"broken\">Absent", "class=\"broken\">Beta#Missing",
             "<blockquote>", "<strong>Bold</strong>", "<em>em</em>", "<del>gone</del>", "<mark>key</mark>",
             "<code>&lt;a&gt;</code>", "disabled checked", "disabled> Next", "Done<ol><li>Nested",
+            "aria-label=\"Cancelled\"> Skip", "aria-label=\"Scheduled\"> Later", "<h2 id=\"after\">After</h2>",
+            "href=\"#sec:1\"", "href=\"folder/a:b\"", "href=\"?t=12:00\"", "class=\"broken\">unsafe",
             "<table>", "<th class=\"left\">A", "<td class=\"right\"><strong>hi", "class=\"language-blood\"",
             "&lt;script&gt;alert(1)&lt;/script&gt;", "href=\"https://example.org/?a=1&amp;b=2\"",
             "href=\"mailto:me@example.org\"", "href=\"page.html\"", "href=\"../tags/work.html\""
@@ -131,10 +138,14 @@ test "publish confines image copies and rejects output symlinks or a forged trav
         let db = WorkspaceStore.open_memory()?
         defer WorkspaceStore.close(move db)
         let _ = db.save_note("Map", "note", "Map", "![Pic](map.png) ![[map.png|Map]]\n![](../outside.png)\n![](alias.png)\n![](daymark.sqlite)", 0)?
-        let opts = PublishOptions { out_dir: "$dir/site", clean: true }
+        let opts = PublishOptions { out_dir: "$dir/site", clean: true, deploy: .Docker }
         assert publish_site(mut db, home, opts, dir)? == 1
         assert std.sys.Fs.read_text("$dir/site/assets/image-0.png")? == "image data"
         assert std.sys.Fs.list("$dir/site/assets")?.len() == 1
+        assert std.sys.Fs.read_text("$dir/site/Dockerfile")?.contains("COPY assets/ assets/")
+        for path in ["assets/image-0.png", "index.html", "Dockerfile"] {
+            assert (std.sys.Fs.stat("$dir/site/$path")?.mode.to_u32() & 0o777) == 0o644
+        }
         let html = std.sys.Fs.read_text("$dir/site/notes/map.html")?
         assert html.split("<img ").len() == 3 && html.contains("alt=\"Map\"")
         std.sys.Fs.rename("$dir/site/notes", "$dir/saved")?
@@ -144,5 +155,103 @@ test "publish confines image copies and rejects output symlinks or a forged trav
         std.sys.write_text("$dir/site/.daymark-site", "Daymark site v1\n../outside.png\n")?
         assert (try publish_site(mut db, home, opts, dir)) is .Err(.Usage)
         assert std.sys.Fs.read_text("$dir/outside.png")? == "private"
+    }
+}
+
+test "publish keeps layout controls separate from heading anchors" {
+    provide { std.sys.SystemFs, std.sys.SystemEnv } {
+        let tmp = std.r#test.TempDir.with_prefix("daymark-layout")?
+        defer std.r#test.TempDir.close_quiet(move tmp)
+        let home = tmp.path()
+        let db = WorkspaceStore.open_memory()?
+        defer WorkspaceStore.close(move db)
+        let _ = db.save_note("Headings", "note", "Headings", "## Results\n## Query\n## Theme", 1)?
+        assert publish_site(mut db, home, PublishOptions { out_dir: "$home/site" }, home)? == 1
+        let html = std.sys.Fs.read_text("$home/site/notes/headings.html")?
+        let js = std.sys.Fs.read_text("$home/site/search.js")?
+        for title in ["Results", "Query", "Theme"] {
+            let slug = std.text.lower(title)
+            assert html.split("id=\"$slug\"").len() == 2 && html.contains("<h2 id=\"$slug\">$title</h2>")
+            assert html.contains("id=\"dm$title\"") && js.contains("getElementById('dm$title')")
+        }
+        let css = std.sys.Fs.read_text("$home/site/style.css")?
+        assert css.contains("#dmResults") && !css.contains("#results")
+    }
+}
+
+test "publish assigns colliding filenames by note ID across edits while listing newest first" {
+    provide { std.sys.SystemFs, std.sys.SystemEnv } {
+        let tmp = std.r#test.TempDir.with_prefix("daymark-slugs")?
+        defer std.r#test.TempDir.close_quiet(move tmp)
+        let home = tmp.path()
+        let db = WorkspaceStore.open_memory()?
+        defer WorkspaceStore.close(move db)
+        let _ = db.save_note("b/Foo", "note", "Second", "Older", 1)?
+        let _ = db.save_note("a/Foo", "note", "First", "Newer", 2)?
+        let opts = PublishOptions { out_dir: "$home/site" }
+        assert publish_site(mut db, home, opts, home)? == 2
+        assert std.sys.Fs.read_text("$home/site/notes/foo.html")?.contains("Newer")
+        assert std.sys.Fs.read_text("$home/site/notes/foo-2.html")?.contains("Older")
+        let _ = db.save_note("b/Foo", "note", "Second", "Edited", 3)?
+        assert publish_site(mut db, home, opts, home)? == 2
+        assert std.sys.Fs.read_text("$home/site/notes/foo.html")?.contains("Newer")
+        assert std.sys.Fs.read_text("$home/site/notes/foo-2.html")?.contains("Edited")
+        let index = std.sys.Fs.read_text("$home/site/index.html")?
+        assert index.find("Second")? < index.find("First")?
+    }
+}
+
+test "publish validates block references and backlinks before linking the target page" {
+    provide { std.sys.SystemFs, std.sys.SystemEnv } {
+        let tmp = std.r#test.TempDir.with_prefix("daymark-blocks")?
+        defer std.r#test.TempDir.close_quiet(move tmp)
+        let home = tmp.path()
+        let db = WorkspaceStore.open_memory()?
+        defer WorkspaceStore.close(move db)
+        let _ = db.save_note("Start", "note", "Start", "[[Target#^blk]]", 1)?
+        let _ = db.save_note("Missing", "note", "Missing", "[[Target#^absent]]", 2)?
+        let _ = db.save_note("Target", "note", "Target", "Body ^blk\n[[#^blk|Here]]", 3)?
+        let dir = "$home/site/notes"
+        assert publish_site(mut db, home, PublishOptions { out_dir: "$home/site" }, home)? == 3
+        assert std.sys.Fs.read_text("$dir/start.html")?.contains("href=\"target.html\">Target#^blk</a>")
+        assert std.sys.Fs.read_text("$dir/missing.html")?.contains("class=\"broken\">Target#^absent")
+        let target = std.sys.Fs.read_text("$dir/target.html")?
+        assert target.contains("href=\"target.html\">Here</a>")
+        assert target.contains("../notes/start.html") && !target.contains("../notes/missing.html")
+    }
+}
+
+test "publish retries interrupted marker and page writes without removing unrelated files or symlinks" {
+    provide { std.sys.SystemFs, std.sys.SystemEnv } {
+        let tmp = std.r#test.TempDir.with_prefix("daymark-retry")?
+        defer std.r#test.TempDir.close_quiet(move tmp)
+        let home = tmp.path()
+        let db = WorkspaceStore.open_memory()?
+        defer WorkspaceStore.close(move db)
+        let _ = db.save_note("Retry", "note", "Retry", "Final body", 1)?
+        let root = "$home/site"
+        let opts = PublishOptions { out_dir: root.clone(), deploy: .Docker }
+        std.sys.Fs.make_dir_all("$root/notes")?
+        std.sys.write_text("$root/.daymark-site.tmp", "partial")?
+        assert publish_site(mut db, home, opts, home)? == 1
+        assert !std.sys.Fs.exists("$root/.daymark-site.tmp")?
+        assert !std.sys.Fs.read_text("$root/Dockerfile")?.contains("COPY assets/")
+        std.sys.write_text("$root/.daymark-site.tmp", "partial")?
+        std.sys.write_text("$root/notes/retry.html.tmp", "partial")?
+        std.sys.write_text("$root/keep.tmp", "mine")?
+        assert publish_site(mut db, home, opts, home)? == 1
+        assert std.sys.Fs.read_text("$root/notes/retry.html")?.contains("Final body")
+        assert !std.sys.Fs.exists("$root/notes/retry.html.tmp")?
+        assert std.sys.Fs.read_text("$root/keep.tmp")? == "mine"
+        std.sys.Fs.symlink("$root/keep.tmp", "$root/notes/retry.html.tmp")?
+        assert (try publish_site(mut db, home, opts, home)) is .Err(.Usage)
+        assert std.sys.Fs.read_text("$root/keep.tmp")? == "mine"
+        assert std.sys.Fs.lstat("$root/notes/retry.html.tmp")?.kind is .Symlink
+        opts.out_dir = "$home/unowned"
+        std.sys.Fs.make_dir_all("$home/unowned/notes")?
+        std.sys.write_text("$home/unowned/.daymark-site.tmp", "partial")?
+        std.sys.write_text("$home/unowned/notes/other.html", "mine")?
+        assert (try publish_site(mut db, home, opts, home)) is .Err(.Usage)
+        assert std.sys.Fs.read_text("$home/unowned/.daymark-site.tmp")? == "partial"
     }
 }
