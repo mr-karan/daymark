@@ -254,9 +254,12 @@ pub fn reduce(mut st: AppState, move msg: Msg) -> ReduceEffect {
     if st.editor_mode == .Read {
         if msg is .Input(_) | .Copy | .Cut | .Paste | .Cursor(_, _) | .EditorDown(_, _) |
             .SelectWord(_) | .SelectLine(_) | .EditorDrag(_) | .EditorUp | .Toggle(_) |
-            .Drag(_) | .FinishDrag(_) | .Drop | .Restore | .AcceptLink(_) | .InsertLink |
+            .Drag(_) | .FinishDrag(_) | .Drop | .Restore | .AcceptLink(_) | .AcceptSlash(_) | .InsertLink |
             .WordMove(_, _) | .WordDelete(_) | .DocEdge(_, _) | .PageMove(_, _) { return .None }
         if msg is .Edit(_, _) && st.overlay != .Search { return .None }
+    }
+    if st.slash.is_some() && !(msg is .Input(_) | .Edit(_, _) | .AcceptSlash(_) | .Dismiss | .Save | .EditorUp) {
+        st.slash = .None
     }
     st.ui_rev += 1
     let before = st.editor.rev
@@ -282,6 +285,15 @@ pub fn reduce(mut st: AppState, move msg: Msg) -> ReduceEffect {
             show_month(mut st, y, m)
         }
         .Open(id) => return .OpenNote(move id)
+        .OpenAt(i) => if i < st.notes.len() { return .OpenNote(st.notes[i].id.clone()) }
+        .CardTask(i, line) => if i < st.notes.len() { return .Task(st.notes[i].id.clone(), line, .Toggle) }
+        .Card(i, edit) => if i < st.notes.len() { return .Card(st.notes[i].id.clone(), edit) }
+        .CardFilter(archived) => st.cards_archived = archived
+        .ComposeCard(text) => st.card_draft = .Some(move text)
+        .SubmitCard => if st.card_draft is .Some(draft) {
+            let title = draft.trim()
+            if !title.is_empty() { return .CreateCard(title) }
+        }
         .NewNote => return .CreateNewNote
         .Copy => if st.overlay == .Closed && st.editor.has_selection() { return .CopyClipboard(st.editor.selected_text()) }
         .Cut => if st.overlay == .Closed && st.editor.has_selection() {
@@ -292,12 +304,22 @@ pub fn reduce(mut st: AppState, move msg: Msg) -> ReduceEffect {
         .Input(text) => if st.overlay == .Closed {
             st.editor.insert_text(text)
             refresh_link_popup(mut st)
+            refresh_slash(mut st, text)
         }
         .Edit(key, shift) => {
             if st.overlay == .Search {
                 if key == .Up && st.palette_selected > 0 { st.palette_selected -= 1 }
                 if key == .Down && st.palette_selected + 1 < st.palette_results.len() { st.palette_selected += 1 }
                 if key == .Enter { return choose_note(mut st, st.palette_selected) }
+            } else if st.slash is .Some(menu) && key is .Up | .Down | .Enter | .Escape {
+                let idx = menu.selected
+                let count = menu.items.len()
+                if key == .Enter { accept_slash(mut st, idx) }
+                else if key == .Escape { st.slash = .None }
+                else if std.mem.replace(mut st.slash, .None) is .Some(current) {
+                    current.selected = if key == .Down { (idx + 1) % count } else { (idx + count - 1) % count }
+                    st.slash = .Some(move current)
+                }
             } else if st.link_popup_open && key is .Up | .Down | .Enter | .Tab {
                 if key == .Up && st.link_popup_idx > 0 { st.link_popup_idx -= 1 }
                 else if key == .Down && st.link_popup_idx + 1 < st.link_popup_items.len() { st.link_popup_idx += 1 }
@@ -306,6 +328,8 @@ pub fn reduce(mut st: AppState, move msg: Msg) -> ReduceEffect {
                 edit_key(mut st.editor, key, shift)
                 follow_caret(mut st)
                 refresh_link_popup(mut st)
+                if key is .Backspace | .Space { refresh_slash(mut st, "") }
+                else { st.slash = .None }
             }
         }
         .WordMove(right, extend) => {
@@ -330,6 +354,7 @@ pub fn reduce(mut st: AppState, move msg: Msg) -> ReduceEffect {
         .EditorUp => st.editor_selecting = false
         .Toggle(i) => st.editor.toggle_task_at(i)
         .Link(name) => return navigate_link(mut st, name)
+        .AcceptSlash(i) => accept_slash(mut st, i)
         .AcceptLink(i) => accept_link(mut st, i)
         .CloseLinkPopup => st.link_popup_open = false
         .Scroll(dy, height) => {
@@ -401,7 +426,9 @@ pub fn reduce(mut st: AppState, move msg: Msg) -> ReduceEffect {
             }
         }
         .Dismiss => {
-            if st.link_popup_open { st.link_popup_open = false }
+            if st.slash.is_some() { st.slash = .None }
+            else if st.main_view == .Cards && st.overlay == .Closed { st.card_draft = .None }
+            else if st.link_popup_open { st.link_popup_open = false }
             else if st.find_open && st.overlay == .Closed { st.find_open = false; st.find_matches.clear() }
             st.overlay = .Closed
             st.timeline_drag = .Idle

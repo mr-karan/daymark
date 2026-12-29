@@ -19,6 +19,10 @@
   - Edit mode supports Live Preview (`⇧⌘L` / `Live | Source`) that hides markers on inactive lines and reveals raw Markdown on the active line.
   - Strict Read-only mode (`Ctrl+E` / `⌘E` or the `Edit | Read` toggle) renders headings, GFM tables, true strikethrough, `==highlight==`, fenced code blocks with language badges, clickable `[[wikilinks]]`/`#tags`/`@mentions`, time-block pills, and local image embeds decoded with pure-Blood `pkg/image`.
   - UAX#29 grapheme and word stepping (`ui.edit_step`), click-drag and double/triple-click selection, draggable scrollbar, `PageUp`/`PageDown`, document edge jumps, ordered-list and blockquote `Enter` continuation, in-note Find (`⌘F` / `^F`), and `[[` wikilink autocomplete.
+  - In Edit mode, type `/` at the start of a line or after whitespace. Type to filter commands, then click one or use the arrow keys and Enter. Escape keeps the text you typed.
+- **Cards**
+  - Open Cards with `⌘6`, `Ctrl+6`, or `daymark --view cards`. Choose **Take a note** and press Enter after the title to create a note. Click a card to edit it or check a task directly on the card.
+  - Pin notes, archive them, or choose a color. Click the selected color again to clear it. Card settings stay in the local workspace. Checklist changes sync with the Markdown.
 - **Daily Planning &amp; Knowledge Graph**
   - Daily notes paired with a month calendar (ISO week numbers + task dots) and proportional overlap timeline (drag to create, move, resize, and complete time blocks).
   - Open Tasks (`⌘2`), Weekly Review (`⌘3`), People &amp; Tags (`⌘4`), Project Kanban Board (`⌘5`), Quick Capture (`⌘J`), Command-K fuzzy + FTS5 search (`⌘K`), and Revision History with unified diffs and restore (`⌘H`).

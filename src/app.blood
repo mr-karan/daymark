@@ -1,12 +1,8 @@
 namespace daymark
 
 priv fn cache_note(mut st: AppState, move note: StoredNote, existing: Option<u64>) {
-    let (open_tasks, done_tasks) = store_task_counts(note.body)
-    if note.kind == "daily" { st.day_glyphs.insert(note.id.clone(), (open_tasks, done_tasks)) }
-    let meta = NoteMeta {
-        id: note.id.clone(), kind: note.kind.clone(), title: note.title.clone(), open_tasks, done_tasks,
-        updated_ms: note.updated_ms, rev: note.rev
-    }
+    let meta = note_meta(note)
+    if note.kind == "daily" { st.day_glyphs.insert(note.id.clone(), (meta.open_tasks, meta.done_tasks)) }
     let doc = SearchDoc { id: note.id, kind: note.kind, title: note.title, body: note.body }
     let plan = plan_doc(doc, format_iso(st.today))
     st.notes_rev += 1
@@ -62,6 +58,7 @@ priv fn reload_active(mut st: AppState, note: Option<StoredNote>) {
         st.active_rev = 0
         st.editor = EditorBuf.from_text("")
     }
+    st.slash = .None
     st.timeline_drag = .Idle
     st.parsed_rev = std.u64.MAX
     sync_derived(mut st)
@@ -107,6 +104,9 @@ priv fn open_note(mut db: WorkspaceStore, mut st: AppState, id: str, home: str =
     st.active_note_id = id.clone()
     st.editor_scroll_y = 0.0
     st.reader_scroll_line = .None
+    st.slash = .None
+    let kind = match st.active_note_kind { "daily" => "daily", "project" => "project", _ => "note" }
+    st.slash_template = load_template(mut db, home, kind) ?? DEFAULT_SLASH_TEMPLATE
     st.link_popup_open = false
     st.parsed_rev = std.u64.MAX
     st.dirty_since_save = false
@@ -211,6 +211,24 @@ priv fn handle_effect(mut db: WorkspaceStore, mut st: AppState, move effect: Red
             }
             let _ = refresh_external(mut db, mut st)?
         }
+        .Card(id, edit) => {
+            match edit {
+                .Pin => db.toggle_pin(id)?
+                .Archive => db.toggle_archive(id)?
+                .Color(i) => {
+                    if i >= CARD_COLORS.len() { fail bsqlite.Error.Usage }
+                    db.set_card_color(id, CARD_COLORS[i])?
+                }
+                .ClearColor => db.set_card_color(id, "")?
+            }
+            if db.get_note(id)? is .Some(note) { upsert_cache(mut st, note.clone()) }
+        }
+        .CreateCard(title) => {
+            let _ = create_note(mut db, "notes/$now", title, "# $title\n\n", now)?
+            st.card_draft = .None
+            st.cards_archived = false
+            let _ = refresh_external(mut db, mut st)?
+        }
         .CreateNewNote => {
             st.main_view = .Editor
             let body = if load_template(mut db, home, "note") is .Some(tmpl) {
@@ -277,6 +295,13 @@ priv fn editor_id() -> ui.Id {
 }
 
 priv fn focus_input(mut w: ui.Scene<Msg>, mut st: AppState) {
+    if st.overlay == .Closed && st.main_view == .Cards {
+        if st.card_draft.is_some() {
+            let id = ui.key("studio").child("panes").child("planner").child("composer").child("draft")
+            if w.focused() != id { w.input_with(mut st, .Focus { id }, draw_app, on_msg) }
+        }
+        return
+    }
     if st.overlay == .Closed && st.find_open {
         let fid = find_bar_id()
         if w.focused() != fid { w.input_with(mut st, .Focus { id: fid }, draw_app, on_msg) }
@@ -309,7 +334,9 @@ priv fn sync_viewport(mut w: ui.Scene<Msg>, mut st: AppState) {
     }
     let page = editor_id().child("page")
     if w.rect_of(page) is .Some(rect) {
-        if rect.h != st.viewport_h || rect.w != st.viewport_w {
+        if rect.h != st.viewport_h || rect.w != st.viewport_w || rect.x != st.viewport_x || rect.y != st.viewport_y {
+            st.viewport_x = rect.x
+            st.viewport_y = rect.y
             st.viewport_h = rect.h
             st.viewport_w = rect.w
             w.invalidate()

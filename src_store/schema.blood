@@ -39,27 +39,33 @@ pub fn init_store(mut db: bsqlite.Database, file: bool) needs { std.sys.Fs } fai
     }
     let _ = db.exec("PRAGMA foreign_keys = ON; PRAGMA trusted_schema = OFF")?
     let version = store_pragma(mut db, "PRAGMA user_version")?
-    if version == 3 { return }
-    if version < 0 || version > 3 { fail bsqlite.Error.Unsupported }
+    if version == 4 { return }
+    if version < 0 || version > 4 { fail bsqlite.Error.Unsupported }
     db.transaction_immediate(|mut tx: bsqlite.Database| {
         let current = store_pragma(mut tx, "PRAGMA user_version")?
-        if current == 3 { return }
+        if current == 4 { return }
+        if current < 0 || current > 4 { fail bsqlite.Error.Unsupported }
         if current == 0 {
             create_workspace_tables(mut tx)?
         }
         if current < 2 { create_control_tables(mut tx)? }
-        let _ = tx.exec("ALTER TABLE ui_state ADD COLUMN running INTEGER NOT NULL DEFAULT 1")?
-        let _ = tx.exec("ALTER TABLE notes ADD COLUMN id_lower TEXT")?
-        let rows = tx.query("SELECT id FROM notes")?
-        for row in rows.rows {
-            let id = store_text(row, 0)?
-            let _ = tx.exec_params("UPDATE notes SET id_lower=? WHERE id=?",
-                [bsqlite.OwnedVal.text(std.text.lower(id)), bsqlite.OwnedVal.text(id)])?
+        if current < 3 {
+            let _ = tx.exec("ALTER TABLE ui_state ADD COLUMN running INTEGER NOT NULL DEFAULT 1")?
+            let _ = tx.exec("ALTER TABLE notes ADD COLUMN id_lower TEXT")?
+            let rows = tx.query("SELECT id FROM notes")?
+            for row in rows.rows {
+                let id = store_text(row, 0)?
+                let _ = tx.exec_params("UPDATE notes SET id_lower=? WHERE id=?",
+                    [bsqlite.OwnedVal.text(std.text.lower(id)), bsqlite.OwnedVal.text(id)])?
+            }
+            let _ = tx.exec("CREATE UNIQUE INDEX notes_by_lower ON notes(id_lower)") catch {
+                bsqlite.Error.Constraint => fail bsqlite.Error.Usage, _ => ?
+            }
         }
-        let _ = tx.exec("CREATE UNIQUE INDEX notes_by_lower ON notes(id_lower)") catch {
-            bsqlite.Error.Constraint => fail bsqlite.Error.Usage, _ => ?
-        }
-        let _ = tx.exec("PRAGMA user_version = 3")?
+        let _ = tx.exec("ALTER TABLE notes ADD COLUMN pinned INTEGER NOT NULL DEFAULT 0")?
+        let _ = tx.exec("ALTER TABLE notes ADD COLUMN archived INTEGER NOT NULL DEFAULT 0")?
+        let _ = tx.exec("ALTER TABLE notes ADD COLUMN color TEXT NOT NULL DEFAULT ''")?
+        let _ = tx.exec("PRAGMA user_version = 4")?
     })?
 }
 

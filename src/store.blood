@@ -8,6 +8,9 @@ pub struct StoredNote {
     pub body: str
     pub updated_ms: i64
     pub rev: i64
+    pub pinned: bool = false
+    pub archived: bool = false
+    pub color: str = ""
 }
 
 @derive(std.Json)
@@ -19,6 +22,9 @@ pub struct NoteMeta {
     pub rev: i64
     pub open_tasks: u64
     pub done_tasks: u64
+    pub pinned: bool = false
+    pub archived: bool = false
+    pub color: str = ""
 }
 
 @derive(std.Json)
@@ -83,14 +89,31 @@ pub fn canonical_note_id(id: str) -> str {
     id.clone()
 }
 
+// Read-only MCP sessions can open older workspaces without running migrations.
+priv fn note_select(mut db: bsqlite.Database) -> str needs { std.sys.Fs } fails { bsqlite.Error } {
+    if store_pragma(mut db, "PRAGMA user_version")? < 4 {
+        return "SELECT id,kind,title,body,updated_ms,rev,0,0,'' FROM notes"
+    }
+    "SELECT id,kind,title,body,updated_ms,rev,pinned,archived,color FROM notes"
+}
+
+priv fn stored_note(row: bsqlite.OutRow) -> StoredNote fails { bsqlite.Error } {
+    StoredNote {
+        id: store_text(row, 0)?, kind: store_text(row, 1)?, title: store_text(row, 2)?,
+        body: store_text(row, 3)?, updated_ms: store_int(row, 4)?, rev: store_int(row, 5)?,
+        pinned: store_int(row, 6)? != 0, archived: store_int(row, 7)? != 0, color: store_text(row, 8)?
+    }
+}
+
 pub fn WorkspaceStore.get_note(mut s: WorkspaceStore, raw_id: str) -> Option<StoredNote> needs { std.sys.Fs } fails { bsqlite.Error } {
-    let id = canonical_note_id(raw_id)
-    let rows = s.db.query_params("SELECT kind,title,body,updated_ms,rev FROM notes WHERE id=?", [bsqlite.OwnedVal.text(id)])?
+    read_stored_note(mut s.db, canonical_note_id(raw_id))?
+}
+
+priv fn read_stored_note(mut db: bsqlite.Database, id: str) -> Option<StoredNote> needs { std.sys.Fs } fails { bsqlite.Error } {
+    let sql = note_select(mut db)?
+    let rows = db.query_params("$sql WHERE id=?", [bsqlite.OwnedVal.text(id)])?
     let .Some(row) = rows.get(0) else { return .None }
-    .Some(StoredNote {
-        id: id.clone(), kind: store_text(row, 0)?, title: store_text(row, 1)?,
-        body: store_text(row, 2)?, updated_ms: store_int(row, 3)?, rev: store_int(row, 4)?
-    })
+    .Some(stored_note(row)?)
 }
 
 @derive(Copy, Eq, Show)
@@ -204,13 +227,14 @@ priv fn NoteWriter.write(mut w: NoteWriter, mut db: bsqlite.Database, raw_id: st
 
 pub fn WorkspaceStore.save_note_cas(mut s: WorkspaceStore, raw_id: str, kind: str, title: str, body: [u8], now_ms: i64, expected_rev: Option<i64>) -> StoredNote needs { std.sys.Fs } fails { bsqlite.Error, RevisionConflict } {
     let id = canonical_note_id(raw_id)
-    let text = try { std.bytes.to_str(body)? } catch { _ => fail bsqlite.Error.Mismatch }
-    let rev = s.db.transaction_immediate(|mut tx: bsqlite.Database| -> i64 {
+    if !std.bytes.is_valid_utf8(body) { fail bsqlite.Error.Mismatch }
+    s.db.transaction_immediate(|mut tx: bsqlite.Database| -> StoredNote {
         let w = NoteWriter.open(mut tx)?
         defer NoteWriter.close(move w, mut tx)?
-        w.write(mut tx, id, kind, title, body, now_ms, expected_rev)?
+        let _ = w.write(mut tx, id, kind, title, body, now_ms, expected_rev)?
+        let .Some(note) = read_stored_note(mut tx, id)? else { fail bsqlite.Error.NotFound }
+        note
     })?
-    StoredNote { id: id.clone(), kind: kind.clone(), title: title.clone(), body: text, updated_ms: now_ms, rev }
 }
 
 pub fn WorkspaceStore.save_note(mut s: WorkspaceStore, id: str, kind: str, title: str, body: [u8], now_ms: i64) -> StoredNote needs { std.sys.Fs } fails { bsqlite.Error } {
@@ -281,31 +305,30 @@ pub fn WorkspaceStore.workspace_watermark(mut s: WorkspaceStore) -> (u64, i64, i
 }
 
 pub fn WorkspaceStore.all_notes(mut s: WorkspaceStore) -> Vec<StoredNote> needs { std.sys.Fs } fails { bsqlite.Error } {
-    let rows = s.db.query("SELECT id,kind,title,body,updated_ms,rev FROM notes ORDER BY updated_ms DESC,id ASC")?
+    let sql = note_select(mut s.db)?
+    let rows = s.db.query("$sql ORDER BY updated_ms DESC,id ASC")?
     let notes = Vec.with_capacity<StoredNote>(rows.len())
-    for row in rows.rows {
-        notes.push(StoredNote {
-            id: store_text(row, 0)?, kind: store_text(row, 1)?, title: store_text(row, 2)?,
-            body: store_text(row, 3)?, updated_ms: store_int(row, 4)?, rev: store_int(row, 5)?
-        })
-    }
+    for row in rows.rows { notes.push(stored_note(row)?) }
     notes
 }
 
+priv fn note_meta(note: StoredNote) -> NoteMeta {
+    let (open_tasks, done_tasks) = store_task_counts(note.body)
+    NoteMeta {
+        id: note.id.clone(), kind: note.kind.clone(), title: note.title.clone(), open_tasks, done_tasks,
+        updated_ms: note.updated_ms, rev: note.rev, pinned: note.pinned, archived: note.archived, color: note.color.clone()
+    }
+}
+
 pub fn WorkspaceStore.list_notes(mut s: WorkspaceStore, kind_filter: Option<str>) -> Vec<NoteMeta> needs { std.sys.Fs } fails { bsqlite.Error } {
+    let sql = note_select(mut s.db)?
     let rows = if kind_filter is .Some(kind) {
-        s.db.query_params("SELECT id,kind,title,updated_ms,rev,body FROM notes WHERE kind=? ORDER BY updated_ms DESC,id ASC", [bsqlite.OwnedVal.text(kind)])?
+        s.db.query_params("$sql WHERE kind=? ORDER BY updated_ms DESC,id ASC", [bsqlite.OwnedVal.text(kind)])?
     } else {
-        s.db.query("SELECT id,kind,title,updated_ms,rev,body FROM notes ORDER BY updated_ms DESC,id ASC")?
+        s.db.query("$sql ORDER BY updated_ms DESC,id ASC")?
     }
     let notes = Vec.with_capacity<NoteMeta>(rows.len())
-    for row in rows.rows {
-        let (open_tasks, done_tasks) = store_task_counts(store_text(row, 5)?)
-        notes.push(NoteMeta {
-            id: store_text(row, 0)?, kind: store_text(row, 1)?, title: store_text(row, 2)?,
-            updated_ms: store_int(row, 3)?, rev: store_int(row, 4)?, open_tasks, done_tasks
-        })
-    }
+    for row in rows.rows { notes.push(note_meta(stored_note(row)?)) }
     notes
 }
 
@@ -490,5 +513,28 @@ pub fn WorkspaceStore.seed_demo_workspace(mut s: WorkspaceStore, today_iso: str,
     ]
     s.save_notes_batch(items, now_ms, true) catch {
         RevisionConflict { .. } => fail bsqlite.Error.Busy, _ => ?
+    }
+}
+
+priv const CARD_COLORS: [str; 6] = ["sand", "sage", "sky", "lavender", "rose", "amber"]
+
+pub fn WorkspaceStore.toggle_pin(mut s: WorkspaceStore, id: str) needs { std.sys.Fs } fails { bsqlite.Error } {
+    if s.db.exec_params("UPDATE notes SET pinned=1-pinned WHERE id=?", [bsqlite.OwnedVal.text(canonical_note_id(id))])? == 0 {
+        fail bsqlite.Error.NotFound
+    }
+}
+
+pub fn WorkspaceStore.toggle_archive(mut s: WorkspaceStore, id: str) needs { std.sys.Fs } fails { bsqlite.Error } {
+    if s.db.exec_params("UPDATE notes SET archived=1-archived WHERE id=?", [bsqlite.OwnedVal.text(canonical_note_id(id))])? == 0 {
+        fail bsqlite.Error.NotFound
+    }
+}
+
+pub fn WorkspaceStore.set_card_color(mut s: WorkspaceStore, id: str, slug: str) needs { std.sys.Fs } fails { bsqlite.Error } {
+    let valid = slug.is_empty()
+    for name in CARD_COLORS { if slug == name { valid = true } }
+    if !valid { fail bsqlite.Error.Usage }
+    if s.db.exec_params("UPDATE notes SET color=? WHERE id=?", [bsqlite.OwnedVal.text(slug), bsqlite.OwnedVal.text(canonical_note_id(id))])? == 0 {
+        fail bsqlite.Error.NotFound
     }
 }

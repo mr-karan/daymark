@@ -1,0 +1,138 @@
+namespace daymark
+
+priv fn card_filter(st: AppState, mut v: ui.View<Msg>, p: DaymarkPalette) {
+    v.row("filter", ui.Box {
+        w: .Hug, gap: 2.0, pad: ui.Insets.all(3.0),
+        style: v.style(ui.Style { bg: .Some(p.surface_alt), radius: 10.0 })
+    }) { mut v =>
+        for archived in [false, true] {
+            let active = archived == st.cards_archived
+            let label = if archived { "Archived" } else { "Active" }
+            chip(mut v, label, label, if active { p.accent_soft } else { p.surface_alt }, if active { p.heading } else { p.text_muted })
+            v.on_click(.CardFilter(archived))
+        }
+    }
+}
+
+priv fn card_composer(st: AppState, mut v: ui.View<Msg>, p: DaymarkPalette) {
+    v.row("composer", ui.Box {
+        h: .Fixed(50.0), pad: ui.Insets.xy(16.0, 0.0), gap: 10.0, align: .Center,
+        style: v.style(ui.Style { bg: .Some(p.surface), border: .Some(p.border), border_w: 1.0, radius: 12.0 })
+    }) { mut v =>
+        symbol(mut v, "plus", p.accent)
+        if st.card_draft is .Some(draft) {
+            let style = v.style(ui.Style { color: .Some(p.text), caret_ink: .Some(p.accent), font: ui.Font.sized(15.0, ui.FACE_REGULAR) })
+            v.field("draft", "Note title", draft, ui.FieldSpec { style }) { move text => .ComposeCard(move text) }
+            v.on_key(.Enter, ui.Mods {}, .SubmitCard)
+            v.on_key(.Escape, ui.Mods {}, .Dismiss)
+            action(mut v, p, "cancel", "Cancel", .Dismiss)
+            chip(mut v, "add", "Add note", p.accent_soft, p.heading)
+            v.on_click(.SubmitCard)
+        } else {
+            v.text("prompt", "Take a note…", label_style(mut v, p.text_muted, 15.0, ui.FACE_MEDIUM))
+        }
+    }
+    if st.card_draft.is_none() { v.on_click(.ComposeCard("")) }
+}
+
+priv fn card_ink(p: DaymarkPalette, index: u64) -> ui.Color {
+    let inks = [
+        ui.Color.mix_srgb(p.text_muted, ui.Color.from_rgb(0xd8af7bu32, 1.0), 0.78),
+        p.success, p.time_block, p.mention, p.danger,
+        ui.Color.mix_srgb(p.now_line, ui.Color.from_rgb(0xf1b333u32, 1.0), 0.78)
+    ]
+    inks[index]
+}
+
+priv fn card_background(p: DaymarkPalette, slug: str) -> ui.Color {
+    for i in 0..CARD_COLORS.len() {
+        if CARD_COLORS[i] == slug { return ui.Color.mix_srgb(p.surface, card_ink(p, i), 0.13) }
+    }
+    p.surface
+}
+
+priv fn note_card(st: AppState, mut v: ui.View<Msg>, p: DaymarkPalette, i: u64) {
+    let n = st.notes[i]
+    let plan = st.plans[i]
+    let bg = card_background(p, n.color)
+    let style = v.style(ui.Style {
+        bg: .Some(bg), radius: 14.0, border: .Some(p.border), border_w: 1.0,
+        hover_bg: .Some(ui.Color.mix_srgb(bg, p.text, 0.03)), clip_children: true
+    })
+    v.col_ix(i, ui.Box { h: .Fixed(204.0), pad: ui.Insets.all(16.0), gap: 9.0, style }) { mut v =>
+        v.row("header", ui.Box { h: .Fixed(26.0), gap: 8.0, align: .Center }) { mut v =>
+            v.text_box("title", n.title, .Fill, .Fixed(23.0), label_style(mut v, p.heading, 17.0, ui.FACE_SEMIBOLD))
+            chip(mut v, "pin", if n.pinned { "Unpin" } else { "Pin" }, p.surface_alt, p.text)
+            v.on_click(.Card(i, .Pin))
+        }
+        v.col("body", ui.Box { h: .Fill, gap: 5.0, style: v.style(ui.Style { clip_children: true }) }) { mut v =>
+            if plan.tasks.is_empty() {
+                let ink = label_style(mut v, p.text, 14.0, ui.FACE_REGULAR)
+                if plan.excerpt.is_empty() { v.text_box("excerpt", n.id, .Fill, .Hug, ink) }
+                else { v.text_box("excerpt", plan.excerpt, .Fill, .Hug, ink) }
+            }
+            for j in 0..std.num.min(4u64, plan.tasks.len()) {
+                let t = plan.tasks[j]
+                let done = t.status == "done"
+                v.row_ix(j, ui.Box { h: .Fixed(21.0), align: .Center, gap: 7.0 }) { mut v =>
+                    v.text_box("check", if done { "☑" } else { "☐" }, .Fixed(20.0), .Fixed(21.0),
+                        label_style(mut v, if done { p.success } else { p.text }, 17.0, ui.FACE_REGULAR))
+                    v.on_click(.CardTask(i, t.line_index))
+                    v.describe_click_label(if done { "Reopen task" } else { "Complete task" })
+                    v.text_box("task", t.title, .Fill, .Fixed(20.0), label_style(mut v, p.text, 14.0, ui.FACE_REGULAR))
+                }
+            }
+        }
+        v.row("tools", ui.Box { h: .Fixed(26.0), gap: 5.0, align: .Center }) { mut v =>
+            for j in 0..CARD_COLORS.len() {
+                let selected = n.color == CARD_COLORS[j]
+                let ink = card_ink(p, j)
+                v.rect(CARD_COLORS[j], ui.Box {
+                    w: .Fixed(19.0), h: .Fixed(19.0),
+                    style: v.style(ui.Style {
+                        bg: .Some(ui.Color.mix_srgb(p.surface, ink, 0.72)), hover_bg: .Some(ink),
+                        radius: 10.0, border: .Some(if selected { p.text } else { ink }), border_w: if selected { 2.0 } else { 1.0 }
+                    })
+                })
+                v.on_click(.Card(i, if selected { .ClearColor } else { .Color(j) }))
+                v.describe_click_label(if selected { "Clear color" } else { CARD_COLORS[j] })
+            }
+            v.space()
+            action(mut v, p, "archive", if n.archived { "Restore" } else { "Archive" }, .Card(i, .Archive))
+        }
+    }
+    v.on_click(.OpenAt(i))
+}
+
+priv fn draw_cards(st: AppState, mut v: ui.View<Msg>, p: DaymarkPalette) {
+    card_composer(st, mut v, p)
+    let width = v.vp().w - 64.0 - (if sidebar_visible(st, v.vp().w) { st.sidebar_w + 5.0 } else { 0.0 })
+    let columns = std.num.max(1u64, std.num.min(6u64, (std.num.max(0.0, width) / 288.0).to_u64()))
+    let unit = ui.GridTrack.Fr { n: 1.0 }
+    let tracks: [ui.GridTrack; 6] = [unit, unit, unit, unit, unit, unit]
+    v.scroll(if st.cards_archived { "archived" } else { "active" }, ui.Box { h: .Fill, gap: 16.0 }) { mut v =>
+        let empty = true
+        for pinned in [true, false] {
+            let found = for n in st.notes {
+                if n.archived == st.cards_archived && n.pinned == pinned { break true }
+            } else { false }
+            if !found { continue }
+            empty = false
+            let section = if pinned { "Pinned" } else { "Others" }
+            v.col(section, ui.Box { gap: 10.0 }) { mut v =>
+                v.text("label", section, label_style(mut v, p.text_muted, 14.0, ui.FACE_SEMIBOLD))
+                v.grid("grid", ui.Box { gap: 14.0 }, tracks[0..columns]) { mut v =>
+                    for i in 0..st.notes.len() {
+                        if st.notes[i].archived == st.cards_archived && st.notes[i].pinned == pinned {
+                            note_card(st, mut v, p, i)
+                        }
+                    }
+                }
+            }
+        }
+        if empty {
+            v.text("empty", if st.cards_archived { "No archived notes" } else { "No active notes" },
+                label_style(mut v, p.text_muted, 15.0, ui.FACE_MEDIUM))
+        }
+    }
+}

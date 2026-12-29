@@ -1,0 +1,143 @@
+namespace daymark
+
+test "slash menu filters, navigates, replaces only its query and undoes as one edit" {
+    let st = sample_state()
+    st.editor.set_cursor(Pos { line: 1, col: 0 }, false)
+    let _ = reduce(mut st, .Input("/"))
+    assert st.slash is .Some(menu) && menu.items.len() == 8 && menu.selected == 0
+    let _ = reduce(mut st, .Edit(.Down, false))
+    assert st.slash is .Some(menu) && menu.items[menu.selected] == .Task
+    let _ = reduce(mut st, .Edit(.Up, false))
+    assert st.slash is .Some(menu) && menu.items[menu.selected] == .Heading
+    let _ = reduce(mut st, .Input("Ta"))
+    assert st.slash is .Some(menu) && menu.items.len() == 2 && menu.items[1] == .Table
+    let _ = reduce(mut st, .Input("s"))
+    assert st.slash is .Some(menu) && menu.items.len() == 1
+    let _ = reduce(mut st, .Edit(.Backspace, false))
+    assert st.slash is .Some(menu) && menu.items.len() == 2
+    let _ = reduce(mut st, .Edit(.Enter, false))
+    assert st.slash.is_none() && st.editor.lines[1] == "- [ ] " && st.summary.open_tasks == 2
+    let _ = reduce(mut st, .Edit(.Char { ch: 122 }, false))
+    assert st.editor.lines[1] == "/Ta" && st.summary.open_tasks == 1
+}
+
+test "slash accepts whitespace but ignores paths, dismissed queries, read mode and other views" {
+    let st = sample_state()
+    let _ = reduce(mut st, .Input("Café /today"))
+    let _ = reduce(mut st, .Edit(.Enter, false))
+    assert st.editor.lines[0] == "Café [[daily/2026-12-31]]- [ ] 08:00-09:00 Morning"
+    let _ = reduce(mut st, .Input("/"))
+    assert st.slash.is_none()
+    let _ = reduce(mut st, .Input("\t"))
+    let _ = reduce(mut st, .Input("/"))
+    assert st.slash.is_some()
+    let _ = reduce(mut st, .Dismiss)
+    let _ = reduce(mut st, .Input("task"))
+    assert st.slash.is_none() && st.editor.lines[0].contains("/task")
+    let _ = reduce(mut st, .Input(" "))
+    let _ = reduce(mut st, .Input("/"))
+    let _ = reduce(mut st, .SetEditorMode(.Read))
+    let before = st.editor.to_text()
+    let _ = reduce(mut st, .Input("/"))
+    let _ = reduce(mut st, .AcceptSlash(1))
+    assert st.slash.is_none() && st.editor.to_text() == before
+    let _ = reduce(mut st, .SetEditorMode(.Edit))
+    let _ = reduce(mut st, .View(.Cards))
+    let _ = reduce(mut st, .Input("/"))
+    assert st.slash.is_none()
+}
+
+test "a space immediately after a slash closes the menu" {
+    let st = sample_state()
+    st.editor.set_cursor(Pos { line: 1, col: 0 }, false)
+    let _ = reduce(mut st, .Input("yes /"))
+    assert st.slash.is_some()
+    let _ = reduce(mut st, .Input(" "))
+    assert st.slash.is_none() && st.editor.lines[1] == "yes / "
+}
+
+test "slash blocks separate surrounding text, place the cursor and undo in one step" {
+    let today = sample_state().today
+    let blocks = [
+        ("/code", "```\n\n```", 1u64, 0u64),
+        ("/table", "| Column 1 | Column 2 |\n| --- | --- |\n|  |  |", 2u64, 2u64)
+    ]
+    for (query, block, offset, col) in blocks {
+        for (prefix, suffix, before, after, first) in [
+            ("", "", "", "", 1u64),
+            ("Café ", "", "Café \n", "", 2u64),
+            ("", "尾", "", "\n尾", 1u64),
+            ("Café ", "尾", "Café \n", "\n尾", 2u64)
+        ] {
+            let st = AppState.new(today, "Intro\n$prefix$suffix")
+            st.editor.set_cursor(Pos { line: 1, col: prefix.len() }, false)
+            let _ = reduce(mut st, .Input(query.clone()))
+            let _ = reduce(mut st, .Edit(.Enter, false))
+            assert st.editor.to_text() == "Intro\n$before$block$after"
+            assert st.dirty_since_save && st.slash.is_none()
+            assert st.editor.cursor == Pos { line: first + offset, col }
+            let _ = reduce(mut st, .Edit(.Char { ch: 122 }, false))
+            assert st.editor.to_text() == "Intro\n$prefix$query$suffix"
+            assert st.editor.cursor == Pos { line: 1, col: prefix.len() + query.len() }
+        }
+    }
+}
+
+test "slash insertion expands the workspace template and inline commands" {
+    provide { std.sys.MemFs } {
+        let db = WorkspaceStore.open_memory()?
+        defer WorkspaceStore.close(move db)
+        let _ = db.save_note("templates/note", "note", "Template", "Plan for {{title}} on {{date}}", 1)?
+        let _ = db.save_note("notes/river", "note", "River", "", 2)?
+        let st = sample_state()
+        let pairs = [
+            ("/head", "# "), ("/time", "09:00-10:00 "), ("/call", "> "),
+            ("/template", "Plan for River on 2026-12-31")
+        ]
+        for (query, expected) in pairs {
+            open_note(mut db, mut st, "notes/river")?
+            let _ = reduce(mut st, .Input(query.clone()))
+            let _ = reduce(mut st, .Edit(.Enter, false))
+            assert st.editor.to_text() == expected && st.dirty_since_save && st.slash.is_none()
+        }
+    }
+}
+
+test "control reload keeps the workspace file template for slash insertion" {
+    provide { std.sys.MemFs } {
+        let db = WorkspaceStore.open_memory()?
+        defer WorkspaceStore.close(move db)
+        let st = sample_state()
+        std.sys.Fs.make_dir_all("workspace/templates")?
+        std.sys.write_text("workspace/templates/note.md", "Plan for {{title}}")?
+        let _ = db.save_note("notes/river", "note", "River", "", 1)?
+        open_note(mut db, mut st, "notes/river", "workspace")?
+        let _ = db.enqueue_agent_command("reload", "{}", 2)?
+        let commands = db.poll_pending_commands()?
+        run_control(mut db, mut st, commands[0], "workspace", 3)?
+        let _ = reduce(mut st, .Input("/template"))
+        let _ = reduce(mut st, .Edit(.Enter, false))
+        assert st.editor.to_text() == "Plan for River"
+    }
+}
+
+test "editor routes slash menu clicks and Escape above the document" {
+    let st = sample_state()
+    let sh = ui.Window.headless(.Dark)
+    let w = ui.Scene.open<Msg>(640, 1280.0, 820.0)
+    let text = ui.OutlineText { advance: 8.5 }
+    let _ = w.step_with(st, mut sh, text, draw_app)
+    sync_viewport(mut w, mut st)
+    focus_input(mut w, mut st)
+    w.input_with(mut st, .Commit { text: "/" }, draw_app, on_msg)
+    let _ = w.step_with(st, mut sh, text, draw_app)
+    let menu = ui.key("studio").child("slash_layer").child("commands")
+    assert w.rect_of(menu) is .Some(r) && r.w == 224.0 && r.y > st.viewport_y
+    w.input_with(mut st, .Key { key: .Escape }, draw_app, on_msg)
+    assert st.slash.is_none() && st.editor.lines[0].starts_with("/")
+    w.input_with(mut st, .Key { key: .Backspace }, draw_app, on_msg)
+    w.input_with(mut st, .Commit { text: "/" }, draw_app, on_msg)
+    let _ = w.step_with(st, mut sh, text, draw_app)
+    click_node(mut w, mut st, menu.index(5))
+    assert st.slash.is_none() && st.editor.lines[0].starts_with("> - [ ]")
+}

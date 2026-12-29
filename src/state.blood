@@ -9,7 +9,16 @@ pub enum RailTab { Timeline, Outline }
 @derive(Copy, Eq, Show)
 pub enum SearchScope { Vault, InFile }
 
+@derive(Copy)
+pub enum CardEdit { Pin, Archive, Color(u64), ClearColor }
+
 pub enum Msg {
+    OpenAt(u64)
+    CardTask(u64, u64)
+    Card(u64, CardEdit)
+    CardFilter(bool)
+    ComposeCard(str)
+    SubmitCard
     ToggleReadMode
     SetEditorMode(EditorMode)
     ToggleLivePreview
@@ -37,6 +46,7 @@ pub enum Msg {
     Toggle(u64)
     Link(str)
     AcceptLink(u64)
+    AcceptSlash(u64)
     CloseLinkPopup
     Scroll(f32, f32)
     SetScroll(f32)
@@ -82,6 +92,8 @@ pub enum Msg {
 }
 
 pub enum ReduceEffect {
+    Card(str, CardEdit)
+    CreateCard(str)
     None
     SaveActive
     CopyClipboard(str)
@@ -112,6 +124,8 @@ pub struct AppState {
     pub editor_scroll_y: f32 = 0.0
     pub reader_scroll_line: Option<u64> = .None
     pub pending_jump_line: Option<u64> = .None
+    pub viewport_x: f32 = 0.0
+    pub viewport_y: f32 = 0.0
     pub viewport_w: f32 = 698.0
     pub viewport_h: f32 = 620.0
     pub parsed_lines: Vec<ParsedLine> = []
@@ -129,6 +143,8 @@ pub struct AppState {
     pub search_docs: Vec<SearchDoc> = []
     pub active_rev: i64 = 0
     pub main_view: MainView = .Editor
+    pub cards_archived: bool = false
+    pub card_draft: Option<str> = .None
     pub task_filter: TaskFilter = .All
     pub person: str = ""
     pub capture_text: str = ""
@@ -143,6 +159,8 @@ pub struct AppState {
     pub find_query: str = ""
     pub find_matches: Vec<FindMatch> = []
     pub find_idx: u64 = 0
+    pub slash: Option<SlashMenu> = .None
+    pub slash_template: str = DEFAULT_SLASH_TEMPLATE
     pub link_popup_open: bool = false
     pub link_popup_start: u64 = 0
     pub link_popup_query: str = ""
