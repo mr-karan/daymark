@@ -65,6 +65,19 @@ sha256sum -c Daymark-0.2.0-linux-amd64.deb.sha256
 ```
 </details>
 
+### Nix
+
+With flakes enabled, run Daymark once or add it to your profile.
+
+```sh
+nix run github:mr-karan/daymark
+nix profile add github:mr-karan/daymark
+```
+
+Add `inputs.daymark.url = "github:mr-karan/daymark";` to your flake. Import `daymark.homeManagerModules.default` in Home Manager and set `programs.daymark.enable = true;`. For a self-hosted sync server, import `daymark.nixosModules.daymark-sync` in NixOS. See the [module examples](https://mr-karan.github.io/daymark/docs/install.html#nix).
+
+Run `nix develop` in the checkout to use the pinned Blood toolchain.
+
 ## Your first 30 seconds
 
 1. Choose **Today**. In Edit mode, add `- [ ] 15:30-16:00 Review the ferry map`.

@@ -308,6 +308,13 @@
     "page": "Install Daymark"
   },
   {
+    "url": "install.html#nix",
+    "level": 2,
+    "heading": "Nix",
+    "text": "With flakes enabled, run Daymark once or add it to your profile. nix run github:mr-karan/daymark nix profile add github:mr-karan/daymark Add Daymark to your flake and include daymark in the arguments to outputs . inputs.daymark.url = \"github:mr-karan/daymark\"; In your Home Manager configuration, enable the desktop app. Add programs.daymark.sync.enable = true; for the separate sync command. imports = [ daymark.homeManagerModules.default ]; programs.daymark.enable = true; To host sync on NixOS, point tokenFile at a file outside the Nix store. The server listens on 127.0.0.1:8787 by default. imports = [ daymark.nixosModules.daymark-sync ]; services.daymark-sync = { enable = true; tokenFile = \"/run/secrets/daymark-sync\"; }; To work on Daymark, run nix develop in the checkout for the pinned Blood toolchain.",
+    "page": "Install Daymark"
+  },
+  {
     "url": "mcp-agents.html",
     "level": 1,
     "heading": "Agents & MCP",

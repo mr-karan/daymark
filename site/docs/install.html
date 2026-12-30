@@ -77,6 +77,22 @@ daymark --version</code></pre>
 <pre><code>tar -tzf Daymark-0.2.0-linux-amd64.tar.gz
 sudo tar -xzf Daymark-0.2.0-linux-amd64.tar.gz -C /</code></pre>
 <p>The archive bundles <code>libwgpu_native.so</code>. You supply system libraries, including Vulkan, Wayland, XCB, FreeType, HarfBuzz and Fontconfig. Launch <code>daymark</code> or open Daymark in the application menu.</p>
+<h2 id="nix">Nix</h2>
+<p>With flakes enabled, run Daymark once or add it to your profile.</p>
+<pre><code>nix run github:mr-karan/daymark
+nix profile add github:mr-karan/daymark</code></pre>
+<p>Add Daymark to your flake and include <code>daymark</code> in the arguments to <code>outputs</code>.</p>
+<pre><code>inputs.daymark.url = "github:mr-karan/daymark";</code></pre>
+<p>In your Home Manager configuration, enable the desktop app. Add <code>programs.daymark.sync.enable = true;</code> for the separate sync command.</p>
+<pre><code>imports = [ daymark.homeManagerModules.default ];
+programs.daymark.enable = true;</code></pre>
+<p>To host <a href="sync.html">sync</a> on NixOS, point <code>tokenFile</code> at a file outside the Nix store. The server listens on <code>127.0.0.1:8787</code> by default.</p>
+<pre><code>imports = [ daymark.nixosModules.daymark-sync ];
+services.daymark-sync = {
+  enable = true;
+  tokenFile = "/run/secrets/daymark-sync";
+};</code></pre>
+<p>To work on Daymark, run <code>nix develop</code> in the checkout for the pinned Blood toolchain.</p>
 <nav class="pager" aria-label="Adjacent pages">
 <a rel="prev" href="index.html">← Documentation</a>
 <a rel="next" href="getting-started.html">Your first day →</a>
@@ -87,6 +103,7 @@ sudo tar -xzf Daymark-0.2.0-linux-amd64.tar.gz -C /</code></pre>
 <a href="#packages">Choose a package</a>
 <a href="#macos">macOS 15 or later</a>
 <a href="#linux">Linux</a>
+<a href="#nix">Nix</a>
 </nav>
 </div>
 <dialog aria-label="Search documentation">
