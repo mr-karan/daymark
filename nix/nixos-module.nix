@@ -29,7 +29,7 @@ in
     dataDir = lib.mkOption {
       type = runtimePath;
       default = "/var/lib/daymark-sync";
-      description = "Directory for sync.sqlite. DynamicUser uses an ephemeral UID and ProtectHome blocks /home, so outside /var/lib/ declare a static user/group and writable directory.";
+      description = "Directory for sync.sqlite. DynamicUser uses an ephemeral UID and ProtectHome blocks /home, so outside /var/lib/ set systemd.services.daymark-sync.serviceConfig.User (and Group) with a writable directory.";
     };
     tokenFile = lib.mkOption {
       type = lib.types.nullOr runtimePath;

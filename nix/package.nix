@@ -146,7 +146,10 @@ stdenv.mkDerivation (finalAttrs: {
     bash scripts/check-seal.sh "$exe"
     setup_out="$(PATH="$out/bin:$PATH" daymark mcp setup --format codex --read-only)"
     printf '%s\n' "$setup_out"
-    ! grep -F '.daymark-wrapped' <<< "$setup_out"
+    if grep -F '.daymark-wrapped' <<< "$setup_out"; then
+      echo "unexpected .daymark-wrapped in mcp setup output" >&2
+      exit 1
+    fi
     grep -Eq '^command = "(.*/)?(daymark|Daymark)"$' <<< "$setup_out"
     "$bin" mcp --home "$(mktemp -d)" > replies.jsonl <<'JSON'
     {"jsonrpc":"2.0","id":0,"method":"initialize","params":{"protocolVersion":"2025-11-25","capabilities":{},"clientInfo":{"name":"daymark-nix","version":"1"}}}

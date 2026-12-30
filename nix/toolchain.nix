@@ -155,6 +155,7 @@ let
                       ]
                     })
             ${lib.optionalString desktop ''
+              if [ "''${DAYMARK_TEST_LINK:-0}" = 1 ]; then flags+=(-Wl,-rpath,${wgpu}/lib); fi
               flags+=('-Wl,-rpath,$ORIGIN/../lib:${lib.makeLibraryPath desktopLibs}'
                       -L${wgpu}/lib ${lib.concatMapStringsSep " " (p: "-L${lib.getLib p}/lib") desktopLibs})
             ''}

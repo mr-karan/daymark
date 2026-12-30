@@ -68,8 +68,12 @@
                 export DAYMARK_TOOLCHAIN_DIR="$PWD/.toolchain"
                 tc_dir="$DAYMARK_TOOLCHAIN_DIR/live-${builtins.substring 0 9 tc.bloodPkgCommit}${tc.tcSuffix}"
                 mkdir -p "$tc_dir"
-                ln -sfn ${tc.blood}/bin "$tc_dir/bin"
-                ln -sfn ${tc.pkgSource}/pkg "$tc_dir/pkg"
+                if [ ! -e "$tc_dir/bin" ] || [ -L "$tc_dir/bin" ]; then
+                  ln -sfn ${tc.blood}/bin "$tc_dir/bin"
+                fi
+                if [ ! -e "$tc_dir/pkg" ] || [ -L "$tc_dir/pkg" ]; then
+                  ln -sfn ${tc.pkgSource}/pkg "$tc_dir/pkg"
+                fi
                 ln -sfn "$tc_dir/bin/blood" "$DAYMARK_TOOLCHAIN_DIR/blood-${tc.bloodVersion}${tc.tcSuffix}"
                 if [ "$(cat pkg/.pkg-revision 2>/dev/null || true)" != "${tc.bloodPkgCommit}" ]; then
                   rm -rf pkg
