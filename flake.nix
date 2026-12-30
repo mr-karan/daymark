@@ -61,10 +61,26 @@
             buildInputs = tc.sdk ++ tc.desktopInputs;
             shellHook = ''
               export BLOOD_TOOLCHAIN=local BLOOD_CC=${tc.cc}
-              export BLOOD_PKG_SOURCE=${tc.pkgSource}/pkg
               ${lib.optionalString pkgs.stdenv.hostPlatform.isLinux ''
                 export WGPU_DIR=${tc.wgpu} BLOOD_CPU=generic
               ''}
+              if [ -f workspace.blood ]; then
+                export DAYMARK_TOOLCHAIN_DIR="$PWD/.toolchain"
+                tc_dir="$DAYMARK_TOOLCHAIN_DIR/live-${builtins.substring 0 9 tc.bloodPkgCommit}${tc.tcSuffix}"
+                mkdir -p "$tc_dir"
+                ln -sfn ${tc.blood}/bin "$tc_dir/bin"
+                ln -sfn ${tc.pkgSource}/pkg "$tc_dir/pkg"
+                ln -sfn "$tc_dir/bin/blood" "$DAYMARK_TOOLCHAIN_DIR/blood-${tc.bloodVersion}${tc.tcSuffix}"
+                if [ "$(cat pkg/.pkg-revision 2>/dev/null || true)" != "${tc.bloodPkgCommit}" ]; then
+                  rm -rf pkg
+                  mkdir -p pkg
+                  for dir in ${lib.escapeShellArgs tc.pkgDirs}; do
+                    cp -R "${tc.pkgSource}/pkg/$dir" pkg/
+                  done
+                  chmod -R u+w pkg
+                  printf '%s\n' "${tc.bloodPkgCommit}" > pkg/.pkg-revision
+                fi
+              fi
             '';
           };
         }

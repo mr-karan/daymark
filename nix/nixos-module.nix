@@ -29,7 +29,7 @@ in
     dataDir = lib.mkOption {
       type = runtimePath;
       default = "/var/lib/daymark-sync";
-      description = "Directory for sync.sqlite. Outside /var/lib, provide a directory writable by the service user.";
+      description = "Directory for sync.sqlite. DynamicUser uses an ephemeral UID and ProtectHome blocks /home, so outside /var/lib/ declare a static user/group and writable directory.";
     };
     tokenFile = lib.mkOption {
       type = lib.types.nullOr runtimePath;
@@ -56,7 +56,7 @@ in
       after = [ "network.target" ];
       script = ''
         ${lib.optionalString (cfg.tokenFile != null) ''
-          DAYMARK_SYNC_TOKEN=$(<"$CREDENTIALS_DIRECTORY/token")
+          DAYMARK_SYNC_TOKEN=$(tr -d '\r\n' < "$CREDENTIALS_DIRECTORY/token")
           test -n "$DAYMARK_SYNC_TOKEN"
           export DAYMARK_SYNC_TOKEN
         ''}
@@ -75,6 +75,8 @@ in
         NoNewPrivileges = true;
         PrivateTmp = true;
         UMask = "0077";
+        Restart = "on-failure";
+        RestartSec = "5s";
       };
     };
   };

@@ -86,7 +86,7 @@ stdenv.mkDerivation (finalAttrs: {
       ''
         install -Dm755 daymark "$out/bin/.daymark-wrapped"
         install -Dm755 ${tc.wgpu}/lib/libwgpu_native.so "$out/lib/libwgpu_native.so"
-        makeBinaryWrapper "$out/bin/.daymark-wrapped" "$out/bin/daymark" --prefix LD_LIBRARY_PATH : "${tc.loaderPath}"
+        makeBinaryWrapper "$out/bin/.daymark-wrapped" "$out/bin/daymark" --inherit-argv0 --prefix LD_LIBRARY_PATH : "${tc.loaderPath}"
         mkdir -p "$out/share/applications"
         cat > "$out/share/applications/daymark.desktop" <<'DESKTOP'
         [Desktop Entry]
@@ -126,8 +126,6 @@ stdenv.mkDerivation (finalAttrs: {
     if isLinux then
       ''
         exe="$out/bin/.daymark-wrapped"
-        # Check direct imports even when a desktop dependency links TLS transitively.
-        substituteInPlace scripts/check-seal.sh --replace-fail 'ldd "$BIN"' 'readelf -d "$BIN"'
         readelf -d "$exe" > dynamic
         resolved=$(ldd "$exe" | awk '$1 == "libwgpu_native.so" { print $3 }')
         test "$(realpath "$resolved")" = "$out/lib/libwgpu_native.so"
@@ -146,6 +144,10 @@ stdenv.mkDerivation (finalAttrs: {
   )
   + ''
     bash scripts/check-seal.sh "$exe"
+    setup_out="$(PATH="$out/bin:$PATH" daymark mcp setup --format codex --read-only)"
+    printf '%s\n' "$setup_out"
+    ! grep -F '.daymark-wrapped' <<< "$setup_out"
+    grep -Eq '^command = "(.*/)?(daymark|Daymark)"$' <<< "$setup_out"
     "$bin" mcp --home "$(mktemp -d)" > replies.jsonl <<'JSON'
     {"jsonrpc":"2.0","id":0,"method":"initialize","params":{"protocolVersion":"2025-11-25","capabilities":{},"clientInfo":{"name":"daymark-nix","version":"1"}}}
     {"jsonrpc":"2.0","method":"notifications/initialized","params":{}}

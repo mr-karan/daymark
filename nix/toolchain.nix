@@ -136,7 +136,7 @@ let
     if isDarwin then
       "${llvm.clang}/bin/clang"
     else
-      writeShellScript "daymark-cc" ''
+      writeShellScript "daymark-clang" ''
         set -eu
         flags=()
         ${lib.optionalString desktop ''
@@ -144,7 +144,7 @@ let
           flags+=(-DUI_LINUX_HAS_WGPU=1 -I${wgpu}/include $cflags)
         ''}
         case " $* " in
-          *" -c "*|*" -E "*|*" -S "*) ;;
+          *" -c "*|*" -E "*|*" -S "*|*" -v "*|*" --version "*) ;;
           *)
             flags+=(--ld-path=${llvm.lld}/bin/ld.lld
                     -Wl,--dynamic-linker,${llvm.clang.bintools.dynamicLinker}
@@ -166,10 +166,13 @@ in
 {
   inherit
     blood
+    bloodVersion
+    bloodPkgCommit
     pkgDirs
     pkgSource
     wgpu
     ;
+  tcSuffix = if isDarwin then "" else "-${target.platform}";
   cc = compiler true;
   syncCC = compiler false;
   platforms = builtins.attrNames targets;
