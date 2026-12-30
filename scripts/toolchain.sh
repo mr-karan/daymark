@@ -28,8 +28,8 @@ case "$(uname -s)/$(uname -m)" in
 esac
 if [[ $PLATFORM == linux-* ]]; then
   TC_SUFFIX="-$PLATFORM"
-  export WGPU_DIR="$TC_ROOT/wgpu-$WGPU_VER-$WGPU_ARCH"
-  export BLOOD_CC="$ROOT/scripts/clang-wgpu-cc"
+  export WGPU_DIR="${WGPU_DIR:-$TC_ROOT/wgpu-$WGPU_VER-$WGPU_ARCH}"
+  export BLOOD_CC="${BLOOD_CC:-$ROOT/scripts/clang-wgpu-cc}"
   export BLOOD_CPU="${BLOOD_CPU:-generic}"
 fi
 LIVE_TC_DIR="$TC_ROOT/live-${BLOOD_PKG_COMMIT:0:9}$TC_SUFFIX"
